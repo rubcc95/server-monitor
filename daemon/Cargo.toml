@@ -1,6 +1,6 @@
 [package]
 name = "server-monitor-daemon"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 rust-version = "1.90"
 description = "Daemon para Server Monitor que envia snapshots al servidor central"
