@@ -1,12 +1,15 @@
 name: Android
 
-# Activación manual: pestaña Actions -> "Android APK" -> Run workflow.
-# No se dispara en push ni en tags.
+# Se lanza al subir un tag de version (npm version X.Y.Z && git push --follow-tags).
+# Solo compila si desde el tag anterior ha cambiado algo de app/ o shared/.
+# workflow_dispatch compila sin publicar en la release (deja la APK como artefacto).
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-${{ github.ref }}
@@ -17,7 +20,61 @@ env:
   BUILD_TOOLS_VERSION: '35.0.0'
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check tag matches package.json version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::El tag $GITHUB_REF_NAME no coincide con la version de package.json (v$version)"
+            exit 1
+          fi
+
+      - name: Detect changes since previous tag
+        id: diff
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)
+          if [ -z "$prev" ]; then
+            echo "Sin tag anterior: se compila"
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          files=$(git diff --name-only "$prev" "$GITHUB_SHA" -- app shared .github/workflows/android.yml)
+          echo "Cambios desde $prev:"; echo "${files:-<ninguno>}"
+          if [ -n "$files" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: changes
+    if: github.ref_type == 'tag' && needs.changes.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # La release es compartida con desktop.yml y daemon.yml (mismo tag): crearla es idempotente.
+      - name: Create release if missing
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes \
+            || gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null
+
   build:
+    needs: [changes, release]
+    if: ${{ !cancelled() && needs.changes.outputs.changed == 'true' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -163,7 +220,18 @@ jobs:
 
           "$BUILD_TOOLS/apksigner" verify --print-certs "dist/server-monitor-app-${VERSION}-release.apk"
 
-      - name: Upload APK
+      # APK suelta (sin zip) con nombre fijo, igual que los binarios de desktop.yml.
+      - name: Upload APK to release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp dist/server-monitor-app-*-release.apk server-monitor-app-android.apk
+          gh release upload "$GITHUB_REF_NAME" server-monitor-app-android.apk --clobber --repo "$GITHUB_REPOSITORY"
+
+      # Ejecución manual: sin release, la APK queda como artefacto.
+      - name: Upload APK artifact
+        if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
           name: server-monitor-app-release-${{ github.run_number }}
@@ -178,7 +246,11 @@ jobs:
             echo ""
             echo "Build **release** (Rust optimizado + frontend de producción), firmado con clave temporal."
             echo ""
-            echo "Descarga el artefacto \`server-monitor-app-release-${{ github.run_number }}\`."
+            if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+              echo "Publicada en la release \`$GITHUB_REF_NAME\` como \`server-monitor-app-android.apk\`."
+            else
+              echo "Descarga el artefacto \`server-monitor-app-release-${{ github.run_number }}\`."
+            fi
             echo ""
             echo "Instalación:"
             echo '```'
