@@ -1,0 +1,123 @@
+name: Daemon
+
+# Se lanza al subir un tag de version (npm version X.Y.Z && git push --follow-tags).
+# Solo compila si desde el tag anterior ha cambiado algo de daemon/.
+# workflow_dispatch compila sin publicar nada.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daemon-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check tag matches package.json version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::El tag $GITHUB_REF_NAME no coincide con la version de package.json (v$version)"
+            exit 1
+          fi
+
+      # npm version reescribe la version en daemon/Cargo.toml y Cargo.lock en cada
+      # release: esos cambios de solo version no cuentan como cambios reales.
+      - name: Detect changes since previous tag
+        id: diff
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)
+          if [ -z "$prev" ]; then
+            echo "Sin tag anterior: se compila"
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          files=$(git diff --name-only "$prev" "$GITHUB_SHA" -- daemon .github/workflows/daemon.yml ':(exclude)daemon/Cargo.lock')
+          real=false
+          for f in $files; do
+            if [ "$f" = "daemon/Cargo.toml" ]; then
+              n=$(git diff -U0 "$prev" "$GITHUB_SHA" -- "$f" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | grep -vE '^[+-]version = ' | wc -l || true)
+              [ "$n" -gt 0 ] && real=true
+            else
+              real=true
+            fi
+          done
+          echo "Cambios desde $prev:"; echo "${files:-<ninguno>}"
+          echo "changed=$real" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: changes
+    if: github.ref_type == 'tag' && needs.changes.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # La release es compartida con desktop.yml (mismo tag): crearla es idempotente.
+      - name: Create release if missing
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes \
+            || gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null
+
+  build:
+    needs: [changes, release]
+    if: ${{ !cancelled() && needs.changes.outputs.changed == 'true' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    strategy:
+      # Un fallo en un sistema no debe cancelar la compilación del resto.
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: server-monitor-daemon-windows-x64.exe
+            binary: server-monitor-daemon.exe
+          - os: ubuntu-latest
+            asset: server-monitor-daemon-linux-x64
+            binary: server-monitor-daemon
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            daemon/target
+          key: cargo-daemon-${{ runner.os }}-${{ hashFiles('daemon/Cargo.lock') }}
+          restore-keys: cargo-daemon-${{ runner.os }}-
+
+      - name: Build daemon
+        working-directory: daemon
+        run: cargo build --release --locked
+
+      # Binario suelto (sin zip) con nombre unico por plataforma.
+      - name: Upload binary to release
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "daemon/target/release/${{ matrix.binary }}" "${{ matrix.asset }}"
+          gh release upload "$GITHUB_REF_NAME" "${{ matrix.asset }}" --clobber --repo "$GITHUB_REPOSITORY"

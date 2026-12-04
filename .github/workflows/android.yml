@@ -1,0 +1,189 @@
+name: Android
+
+# Activación manual: pestaña Actions -> "Android APK" -> Run workflow.
+# No se dispara en push ni en tags.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: '27.1.12297006'
+  BUILD_TOOLS_VERSION: '35.0.0'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # v3 intenta instalar el paquete "tools", que Google ya no publica en el
+      # repositorio del SDK (falla con "Failed to find package 'tools'").
+      # v4.0.2+ elimina esa dependencia y usa cmdline-tools actuales.
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Install NDK and build-tools
+        run: |
+          # Acepta licencias de paquetes aún no instalados (NDK, build-tools...)
+          # para que sdkmanager no se bloquee en modo no interactivo.
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;${NDK_VERSION}" "build-tools;${BUILD_TOOLS_VERSION}" "platform-tools" "platforms;android-35"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './app/src-tauri -> target'
+          key: android
+          cache-on-failure: true
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('app/src-tauri/gen/android/**/*.gradle*') }}
+          restore-keys: gradle-
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # El lanzador de Android cachea el icono por paquete + versionCode. Con el
+      # versionCode fijo que deriva de la version (0.1.0 -> 1000), cada build
+      # salia con el mismo valor y el telefono seguia pintando el icono viejo
+      # (el de Tauri) aunque el APK ya llevara el nuestro. Lo derivamos del
+      # numero de ejecucion para que cambie en cada build y fuerce el refresco.
+      - name: Set Android versionCode
+        run: |
+          VERSION_CODE=$((1000000 + ${{ github.run_number }}))
+          cat > app/src-tauri/tauri.android.conf.json <<EOF
+          {
+            "bundle": {
+              "android": {
+                "versionCode": $VERSION_CODE
+              }
+            }
+          }
+          EOF
+          echo "Android versionCode: $VERSION_CODE (versionName 0.1.0)"
+
+      - name: Init Android project
+        working-directory: app
+        run: |
+          if [ ! -d src-tauri/gen/android ]; then
+            npm run tauri android init -- --ci
+          fi
+
+      # `tauri android init` crea el proyecto con los iconos por defecto de
+      # Tauri. Los iconos propios (generados con `tauri icon`) viven en
+      # src-tauri/icons/android, así que los copiamos sobre el proyecto recién
+      # generado para que el APK use el icono de la app.
+      - name: Apply app launcher icons
+        run: cp -a app/src-tauri/icons/android/. app/src-tauri/gen/android/app/src/main/res/
+
+      # Build de producción: Rust en perfil release (optimizado) y frontend
+      # compilado con `vite build`. No es un build debug.
+      - name: Build release APK
+        working-directory: app
+        run: npm run tauri android build -- --apk
+
+      # Firma con una clave desechable generada aquí mismo. El APK es
+      # instalable por sideload, pero NO sirve para publicar en Play Store.
+      # Para firma real: definir los secretos ANDROID_KEYSTORE_BASE64,
+      # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS y ANDROID_KEY_PASSWORD
+      # y sustituir esta clave temporal por el keystore del repo de secretos.
+      - name: Sign APK with temporary key
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}"
+          VERSION=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          OUT_DIR="app/src-tauri/gen/android/app/build/outputs/apk"
+          mkdir -p dist
+
+          APK=$(find "$OUT_DIR" -name '*.apk' | sort | head -n1)
+          if [ -z "$APK" ]; then
+            echo "::error::No se ha generado ningún APK en $OUT_DIR"
+            exit 1
+          fi
+          echo "APK generado: $APK"
+
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/upload-keystore.jks" \
+            -storetype PKCS12 \
+            -alias upload \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass android \
+            -keypass android \
+            -dname "CN=Server Monitor, OU=dev, O=rubcc95, C=ES"
+
+          if [[ "$APK" == *"-unsigned.apk" ]]; then
+            "$BUILD_TOOLS/zipalign" -p -f 4 "$APK" "$RUNNER_TEMP/aligned.apk"
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks "$RUNNER_TEMP/upload-keystore.jks" \
+              --ks-pass pass:android \
+              --ks-key-alias upload \
+              --key-pass pass:android \
+              --out "dist/server-monitor-app-${VERSION}-release.apk" \
+              "$RUNNER_TEMP/aligned.apk"
+          else
+            cp "$APK" "dist/server-monitor-app-${VERSION}-release.apk"
+          fi
+
+          "$BUILD_TOOLS/apksigner" verify --print-certs "dist/server-monitor-app-${VERSION}-release.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-monitor-app-release-${{ github.run_number }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Summary
+        run: |
+          {
+            echo "### Android release APK"
+            echo ""
+            echo "Build **release** (Rust optimizado + frontend de producción), firmado con clave temporal."
+            echo ""
+            echo "Descarga el artefacto \`server-monitor-app-release-${{ github.run_number }}\`."
+            echo ""
+            echo "Instalación:"
+            echo '```'
+            echo "adb install -r server-monitor-app-*-release.apk"
+            echo '```'
+            echo ""
+            echo "> Firmado con clave desechable: válido para instalar/probar, no para Play Store."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+	<title>Server Monitor</title>
+	<defs>
+		<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0" stop-color="#0b1220" />
+			<stop offset="1" stop-color="#1b2a45" />
+		</linearGradient>
+		<linearGradient id="dust" x1="0" y1="0" x2="1" y2="0">
+			<stop offset="0" stop-color="#f59e0b" />
+			<stop offset="1" stop-color="#fcd34d" />
+		</linearGradient>
+		<linearGradient id="pulse" x1="0" y1="0" x2="1" y2="0">
+			<stop offset="0" stop-color="#22d3ee" />
+			<stop offset="1" stop-color="#34d399" />
+		</linearGradient>
+	</defs>
+
+	<rect width="1024" height="1024" rx="220" fill="url(#bg)" />
+	<circle cx="512" cy="430" r="330" fill="#f59e0b" opacity="0.06" />
+
+	<g fill="none" stroke="url(#dust)" stroke-linecap="round" stroke-linejoin="round">
+		<path
+			d="M250 390 C 340 300 600 285 715 380 C 800 450 780 560 690 610 C 610 655 490 640 455 560 C 425 490 490 430 565 445 C 620 456 645 505 615 540"
+			stroke-width="58"
+		/>
+		<path d="M215 300 C 300 265 390 258 470 275" stroke-width="40" opacity="0.85" />
+		<path d="M210 660 C 290 712 395 738 500 734" stroke-width="44" opacity="0.8" />
+	</g>
+
+	<path
+		d="M180 800 H 380 L 440 710 L 510 880 L 575 745 L 625 800 H 844"
+		fill="none"
+		stroke="url(#pulse)"
+		stroke-width="46"
+		stroke-linecap="round"
+		stroke-linejoin="round"
+	/>
+	<circle cx="844" cy="800" r="27" fill="#34d399" />
+</svg>

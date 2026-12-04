@@ -1,0 +1,6 @@
+# Toolchain GNU (mingw) en Windows: al enlazar el cdylib, ld auto-exporta todos
+# los simbolos del crate `windows` y falla con «export ordinal too large»
+# (tauri-apps/tauri#10843). El exe de escritorio enlaza el rlib, no necesita que
+# el DLL exporte simbolos, asi que se desactiva la exportacion automatica.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-arg=-Wl,--exclude-all-symbols"]

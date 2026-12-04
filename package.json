@@ -1,0 +1,28 @@
+{
+	"name": "server-monitor",
+	"private": true,
+	"version": "0.0.1",
+	"type": "module",
+	"workspaces": [
+		"app",
+		"server",
+		"shared"
+	],
+	"scripts": {
+		"version": "node scripts/sync-version.mjs && git add daemon/Cargo.toml daemon/Cargo.lock",
+		"dev": "npm --workspace app run dev",
+		"dev:web": "npm --workspace app run dev:web",
+		"build": "npm --workspace app run build",
+		"build:web": "npm --workspace app run build:web",
+		"check": "npm --workspace app run check",
+		"server:dev": "npm --workspace server-monitor-server run dev",
+		"server:build": "npm --workspace server-monitor-server run build",
+		"server:start": "npm --workspace server-monitor-server run start",
+		"agent:build": "cargo build --manifest-path daemon/Cargo.toml",
+		"agent:build:release": "cargo build --release --manifest-path daemon/Cargo.toml",
+		"agent:run": "cargo run --manifest-path daemon/Cargo.toml"
+	},
+	"engines": {
+		"node": ">=22"
+	}
+}

@@ -1,0 +1,35 @@
+[package]
+name = "server-monitor-app"
+version = "0.0.1"
+description = "Server Monitor"
+authors = ["Rubén Cantón <rubcc95@gmail.com>"]
+license = ""
+repository = "https://github.com/rubcc95/server-monitor"
+edition = "2024"
+rust-version = "1.90"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "server_monitor_app_lib"
+crate-type = ["staticlib", "cdylib",  "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.3", features = [] }
+
+[features]
+# Registra tauri-plugin-log en builds de desarrollo. No entra en release.
+logging = ["dep:tauri-plugin-log"]
+
+[dependencies]
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2.12.4", features = [] }
+tauri-plugin-log = { version = "2", optional = true }
+tauri-plugin-http = "2"
+tauri-plugin-notification = "2"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"
+serde_json = "1"
+sha2 = "0.10"

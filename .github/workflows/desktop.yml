@@ -1,0 +1,140 @@
+name: Desktop
+
+# Se lanza al subir un tag de version (npm version X.Y.Z && git push --follow-tags).
+# Solo compila si desde el tag anterior ha cambiado algo de app/ o shared/.
+# workflow_dispatch compila sin publicar nada.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check tag matches package.json version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::El tag $GITHUB_REF_NAME no coincide con la version de package.json (v$version)"
+            exit 1
+          fi
+
+      - name: Detect changes since previous tag
+        id: diff
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)
+          if [ -z "$prev" ]; then
+            echo "Sin tag anterior: se compila"
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          files=$(git diff --name-only "$prev" "$GITHUB_SHA" -- app shared .github/workflows/desktop.yml)
+          echo "Cambios desde $prev:"; echo "${files:-<ninguno>}"
+          if [ -n "$files" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: changes
+    if: github.ref_type == 'tag' && needs.changes.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # La release es compartida con daemon.yml (mismo tag): crearla es idempotente.
+      - name: Create release if missing
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes \
+            || gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null
+
+  build:
+    needs: [changes, release]
+    if: ${{ !cancelled() && needs.changes.outputs.changed == 'true' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: server-monitor-app-windows-x64.exe
+            binary: server-monitor-app.exe
+          - os: ubuntu-latest
+            asset: server-monitor-app-linux-x64
+            binary: server-monitor-app
+          - os: macos-latest
+            asset: server-monitor-app-macos-arm64
+            binary: server-monitor-app
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/src-tauri/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('app/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libxdo-dev libjavascriptcoregtk-4.1-dev \
+            libsoup-3.0-dev pkg-config
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # --no-bundle: solo compilamos el binario portable; generar instaladores
+      # (msi, deb, rpm, AppImage, dmg) gasta minutos y no se usan.
+      - name: Build Tauri app
+        working-directory: app
+        run: npm run tauri build -- --no-bundle
+
+      # Binario suelto (sin zip) con nombre unico por plataforma.
+      - name: Upload binary to release
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "app/src-tauri/target/release/${{ matrix.binary }}" "${{ matrix.asset }}"
+          gh release upload "$GITHUB_REF_NAME" "${{ matrix.asset }}" --clobber --repo "$GITHUB_REPOSITORY"

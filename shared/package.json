@@ -1,0 +1,15 @@
+{
+	"name": "server-monitor-shared",
+	"version": "0.0.1",
+	"private": true,
+	"description": "Contrato de tipos compartido entre la app y el servidor",
+	"types": "./index.d.ts",
+	"exports": {
+		".": {
+			"types": "./index.d.ts"
+		}
+	},
+	"files": [
+		"*.d.ts"
+	]
+}

@@ -1,0 +1,31 @@
+# Dependencias
+node_modules
+
+# Salidas de build
+.output
+.vercel
+.netlify
+.wrangler
+
+
+# OS
+.DS_Store
+Thumbs.db
+*.stackdump
+
+# Env
+.env
+.env.*
+
+.plesk/
+.playwright-mcp/
+
+# Vite
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+releases/
+
+# Scripts locales (contienen la URL del servidor real)
+run-web.sh
+send-test-logs.sh
