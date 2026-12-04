@@ -59,9 +59,9 @@
 							{:else}
 								<div class="panel-body">
 									{#if substate === 'cpu'}
-										<CpuPanel id={server.id} />
+										<CpuPanel id={server.id} variant="lane" />
 									{:else if substate === 'ram'}
-										<RamPanel id={server.id} />
+										<RamPanel id={server.id} variant="lane" />
 									{:else}
 										<DataPanel id={server.id} variant="lane" />
 									{/if}

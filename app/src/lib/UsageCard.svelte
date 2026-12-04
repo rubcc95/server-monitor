@@ -18,7 +18,8 @@
 		color,
 		warn,
 		crit,
-		donut
+		donut,
+		variant = 'page'
 	}: {
 		/** Uso total medido (0–100); se formatea como porcentaje. */
 		value: number | null;
@@ -28,6 +29,11 @@
 		warn?: number;
 		crit?: number;
 		donut: DonutData;
+		/**
+		 * `lane` prioriza el donut en el dashboard: grafica mas baja y circulo
+		 * mas grande. `page` mantiene el aspecto de la vista de detalle.
+		 */
+		variant?: 'page' | 'lane';
 	} = $props();
 
 	let hoveredKey = $state<string | null>(null);
@@ -57,13 +63,22 @@
 	}
 </script>
 
-<div class="usage-body">
+<div class="usage-body" class:lane={variant === 'lane'}>
 	<div class="usage-main">
 		<div class="usage-head">
 			<span class="value {level}">{pct(value)}</span>
 		</div>
 		<!-- Altura mínima de la gráfica; se estira hasta llenar el alto de .usage-main. -->
-		<Metric values={points} {color} {warn} {crit} scopes={METRIC_SCOPES} height={120} />
+		<div class="chart-box">
+			<Metric
+				values={points}
+				{color}
+				{warn}
+				{crit}
+				scopes={METRIC_SCOPES}
+				height={variant === 'lane' ? 80 : 120}
+			/>
+		</div>
 		<div class="donut-box">
 			<ProcessDonut
 				segments={donut.segments}
@@ -71,8 +86,10 @@
 				onHover={(key) => (hoveredKey = key)}
 				centerValue={pct(donut.used)}
 				centerLabel="uso total"
-				size={130}
-				thickness={16}
+				size={variant === 'lane' ? 240 : 130}
+				thickness={variant === 'lane' ? 20 : 16}
+				valueFontSize={variant === 'lane' ? 30 : undefined}
+				labelFontSize={variant === 'lane' ? 12 : undefined}
 			/>
 		</div>
 	</div>
@@ -126,6 +143,11 @@
 		*/
 		min-height: 370px;
 	}
+	.chart-box {
+		display: flex;
+		flex: 1 1 auto;
+		min-height: 0;
+	}
 	.usage-main :global(svg[data-chart]) {
 		width: 100%;
 	}
@@ -155,6 +177,25 @@
 		align-items: center;
 		gap: 0.3rem;
 		margin-top: 0.15rem;
+	}
+	/*
+		Carril del dashboard: la gráfica deja de crecer y el protagonismo pasa
+		al donut. El detalle conserva el layout original.
+	*/
+	.usage-body.lane .usage-main {
+		justify-content: center;
+		min-height: 0;
+		gap: 0.75rem;
+	}
+	.usage-body.lane .chart-box {
+		flex: 0 0 auto;
+		height: 80px;
+	}
+	.usage-body.lane .donut-box {
+		margin-top: 0;
+	}
+	.usage-body.lane .legend {
+		justify-content: center;
 	}
 	.legend {
 		display: flex;
@@ -196,7 +237,8 @@
 		flex: none;
 	}
 	@media (max-width: 640px) {
-		.usage-body {
+		.usage-body,
+		.usage-body.lane {
 			grid-template-columns: 1fr;
 		}
 		.donut-box {

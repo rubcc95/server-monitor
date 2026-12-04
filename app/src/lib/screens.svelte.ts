@@ -1,3 +1,4 @@
+import { readColumnOverrides } from './displayColumns';
 import { EMPTY_ROLE, type ScreenRole, type ScreensSnapshot } from './screens.types';
 
 /** En web nunca se llama: `managed` es false y no existe Tauri. */
@@ -20,6 +21,9 @@ class Screens {
 
 	#started = false;
 	#unlisten: (() => void) | null = null;
+	#unlistenResize: (() => void) | null = null;
+	#unlistenMove: (() => void) | null = null;
+	#geometryTimer: ReturnType<typeof setTimeout> | null = null;
 
 	async start(): Promise<void> {
 		if (!this.managed || this.#started) return;
@@ -27,7 +31,8 @@ class Screens {
 		try {
 			const { listen } = await import('@tauri-apps/api/event');
 			const { getCurrentWindow } = await import('@tauri-apps/api/window');
-			this.label = getCurrentWindow().label;
+			const win = getCurrentWindow();
+			this.label = win.label;
 			// `listen` usa target `Any` por defecto y recibiria tambien los
 			// roles emitidos para las demas ventanas. Se limita a esta.
 			this.#unlisten = await listen<ScreenRole>(
@@ -37,6 +42,9 @@ class Screens {
 				},
 				{ target: { kind: 'AnyLabel', label: this.label } }
 			);
+			// Columnas del dashboard: al cambiar tamano o mover a otro monitor.
+			this.#unlistenResize = await win.onResized(() => this.#scheduleGeometry());
+			this.#unlistenMove = await win.onMoved(() => this.#scheduleGeometry());
 			const snapshot = await invokeCommand<ScreensSnapshot>('screens_me');
 			this.role = snapshot.role;
 		} catch {
@@ -59,6 +67,28 @@ class Screens {
 		}
 	}
 
+	/** Un arrastre de borde emite muchos eventos: se agrupan. */
+	#scheduleGeometry(): void {
+		if (this.#geometryTimer !== null) clearTimeout(this.#geometryTimer);
+		this.#geometryTimer = setTimeout(() => {
+			this.#geometryTimer = null;
+			void this.reportGeometry();
+		}, 150);
+	}
+
+	/** Comunica a Rust el tamano actual para recalcular las columnas. */
+	async reportGeometry(): Promise<void> {
+		if (!this.managed) return;
+		try {
+			const snapshot = await invokeCommand<ScreensSnapshot>('screens_report_geometry', {
+				overrides: readColumnOverrides()
+			});
+			this.role = snapshot.role;
+		} catch {
+			// Sin geometria valida se mantiene el reparto anterior.
+		}
+	}
+
 	/** Intercambia dos carriles para no duplicar un servidor entre pantallas. */
 	async select(fromLane: number, targetLane: number): Promise<void> {
 		if (!this.managed || fromLane < 0 || targetLane < 0 || fromLane === targetLane) return;
@@ -76,6 +106,12 @@ class Screens {
 	stop(): void {
 		this.#unlisten?.();
 		this.#unlisten = null;
+		this.#unlistenResize?.();
+		this.#unlistenResize = null;
+		this.#unlistenMove?.();
+		this.#unlistenMove = null;
+		if (this.#geometryTimer !== null) clearTimeout(this.#geometryTimer);
+		this.#geometryTimer = null;
 		this.#started = false;
 	}
 }

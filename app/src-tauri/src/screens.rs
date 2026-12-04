@@ -19,6 +19,8 @@ pub struct ScreenRole {
     pub presenter: bool,
     /// Carriles de servidor asignados a esta ventana (indices globales).
     pub lanes: Vec<u32>,
+    /// Columnas (carriles) que ocupa esta ventana en el dashboard.
+    pub columns: u32,
     /// Numero total de carriles del reparto.
     pub lane_count: u32,
     /// Carriles de cada ventana, para saber que servidores hay en otras pantallas.
@@ -36,6 +38,7 @@ impl ScreenRole {
         Self {
             presenter: false,
             lanes: Vec::new(),
+            columns: 0,
             lane_count: 0,
             lane_owners: HashMap::new(),
             notifier: false,
@@ -66,6 +69,8 @@ struct WindowMeta {
     /// `None`: no debemos el fullscreen a /dashboard. `Some(estado_previo)`:
     /// lo pusimos nosotros y hay que devolverla a ese estado al salir.
     fullscreen_from_dashboard: Option<bool>,
+    /// Columnas que caben en esta ventana segun su ancho fisico y CSS.
+    columns: u32,
 }
 
 struct Inner {
@@ -74,8 +79,8 @@ struct Inner {
     windows: HashMap<String, WindowMeta>,
     /// Carriles actuales (pueden cambiar con la seleccion manual).
     lanes: HashMap<String, Vec<u32>>,
-    /// Ultima lista de ventanas en /dashboard, para detectar altas y bajas.
-    dashboard: Vec<String>,
+    /// Reparto actual (ventana y columnas), para reconstruir carriles al cambiar.
+    layout: Vec<(String, u32)>,
     roles: HashMap<String, ScreenRole>,
     /// Ventana que muestra el feed; se mantiene mientras siga visible en el dashboard.
     presenter: Option<String>,
@@ -102,7 +107,7 @@ impl ScreensStore {
                 order: Vec::new(),
                 windows: HashMap::new(),
                 lanes: HashMap::new(),
-                dashboard: Vec::new(),
+                layout: Vec::new(),
                 roles: HashMap::new(),
                 presenter: None,
                 leader: String::new(),
@@ -122,6 +127,9 @@ impl ScreensStore {
                 route: String::new(),
                 visible: true,
                 fullscreen_from_dashboard: None,
+                // Hasta que la ventana informe de su geometria, se mantiene el
+                // reparto de siempre (dos columnas).
+                columns: 2,
             },
         );
         inner.order.push(label.to_string());
@@ -178,6 +186,25 @@ impl ScreensStore {
         inner.lanes.remove(label);
         inner.roles.remove(label);
         Self::recompute(&mut inner);
+    }
+
+    /// Columnas que tiene asignadas ahora mismo una ventana.
+    pub fn columns(&self, label: &str) -> u32 {
+        let inner = self.inner.lock().unwrap();
+        inner.windows.get(label).map(|meta| meta.columns).unwrap_or(2)
+    }
+
+    /// Actualiza las columnas de una ventana. Devuelve si han cambiado.
+    pub fn set_columns(&self, label: &str, columns: u32) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        Self::ensure(&mut inner, label);
+        match inner.windows.get_mut(label) {
+            Some(meta) if meta.columns != columns => {
+                meta.columns = columns;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Intercambia dos carriles (seleccion manual de un servidor).
@@ -300,12 +327,28 @@ impl ScreensStore {
             .cloned()
             .collect::<Vec<_>>();
 
-        if dashboard != inner.dashboard {
-            inner.dashboard = dashboard.clone();
+        // Cada ventana ocupa tantos carriles como columnas le caben. El reparto
+        // se reconstruye cuando cambia la lista de ventanas o sus columnas.
+        let layout = dashboard
+            .iter()
+            .map(|label| {
+                let columns = inner
+                    .windows
+                    .get(label)
+                    .map(|meta| meta.columns.max(1))
+                    .unwrap_or(2);
+                (label.clone(), columns)
+            })
+            .collect::<Vec<_>>();
+
+        if layout != inner.layout {
+            inner.layout = layout.clone();
             inner.lanes.clear();
-            for (index, label) in dashboard.iter().enumerate() {
-                let base = (index as u32) * 2;
-                inner.lanes.insert(label.clone(), vec![base, base + 1]);
+            let mut next_lane = 0u32;
+            for (label, columns) in layout.iter() {
+                let lanes = (next_lane..next_lane + *columns).collect::<Vec<_>>();
+                inner.lanes.insert(label.clone(), lanes);
+                next_lane += *columns;
             }
         }
 
@@ -362,7 +405,11 @@ impl ScreensStore {
                     .unwrap_or(false)
             });
 
-        let lane_count = dashboard.len() as u32 * 2;
+        let lane_count = inner
+            .lanes
+            .values()
+            .map(|lanes| lanes.len() as u32)
+            .sum::<u32>();
         let lane_owners = inner.lanes.clone();
 
         let mut roles = HashMap::new();
@@ -377,6 +424,11 @@ impl ScreensStore {
                 ScreenRole {
                     presenter: presenter.as_deref() == Some(label.as_str()),
                     lanes: inner.lanes.get(label).cloned().unwrap_or_default(),
+                    columns: inner
+                        .lanes
+                        .get(label)
+                        .map(|lanes| lanes.len() as u32)
+                        .unwrap_or(0),
                     lane_count,
                     lane_owners: lane_owners.clone(),
                     notifier: notifier == label.as_str(),
@@ -389,6 +441,159 @@ impl ScreensStore {
 
         leader_changed
     }
+}
+
+// ---------------------------------------------------------------------------
+// Columnas del dashboard segun el ancho real de la pantalla.
+//
+// El contenido escala con CSS px, asi que ese es el criterio que decide si
+// "cabe". El ancho fisico (EDID) actua como suelo: evita que un 4K pequenio
+// saque seis columnas de 10 cm. Los umbrales estan calibrados para que un
+// portatil de 31 cm y un monitor de 53 cm queden ambos en dos columnas.
+// ---------------------------------------------------------------------------
+#[cfg(desktop)]
+const COL_CSS_BASE: f64 = 1200.0;
+#[cfg(desktop)]
+const COL_CSS_STEP: f64 = 800.0;
+#[cfg(desktop)]
+const COL_MM_BASE: f64 = 290.0;
+#[cfg(desktop)]
+const COL_MM_STEP: f64 = 260.0;
+/// Margen para no parpadear al arrastrar el borde de la ventana.
+#[cfg(desktop)]
+const COL_HYSTERESIS: f64 = 0.03;
+
+/// Columnas que caben en un ancho dado. 2 desde `base`; cada columna extra
+/// necesita `step` mas.
+#[cfg(desktop)]
+fn columns_from(width: f64, base: f64, step: f64) -> u32 {
+    if width < base {
+        1
+    } else {
+        2 + ((width - base) / step).floor() as u32
+    }
+}
+
+/// Ancho minimo para que quepan `n` columnas.
+#[cfg(desktop)]
+fn columns_bound(n: u32, base: f64, step: f64) -> f64 {
+    base + (n.max(2) - 2) as f64 * step
+}
+
+/// Combina ambos criterios y aplica histeresis respecto al valor anterior.
+#[cfg(desktop)]
+fn choose_columns(css: f64, mm: Option<f64>, previous: u32) -> u32 {
+    let raw_css = columns_from(css, COL_CSS_BASE, COL_CSS_STEP);
+    let raw = mm.map_or(raw_css, |width| {
+        raw_css.min(columns_from(width, COL_MM_BASE, COL_MM_STEP))
+    });
+
+    let columns = if previous == 0 || raw == previous {
+        raw
+    } else if raw > previous {
+        // Para subir de escalon hay que superar el umbral con margen.
+        let needed = previous + 1;
+        let css_ok = css >= columns_bound(needed, COL_CSS_BASE, COL_CSS_STEP) * (1.0 + COL_HYSTERESIS);
+        let mm_ok = mm.map_or(true, |width| {
+            width >= columns_bound(needed, COL_MM_BASE, COL_MM_STEP) * (1.0 + COL_HYSTERESIS)
+        });
+        if css_ok && mm_ok { raw } else { previous }
+    } else {
+        // Para bajar basta con que un criterio se quede corto.
+        let css_small = css < columns_bound(previous, COL_CSS_BASE, COL_CSS_STEP) * (1.0 - COL_HYSTERESIS);
+        let mm_small = mm.map_or(false, |width| {
+            width < columns_bound(previous, COL_MM_BASE, COL_MM_STEP) * (1.0 - COL_HYSTERESIS)
+        });
+        if css_small || mm_small { raw } else { previous }
+    };
+
+    columns.max(1)
+}
+
+/// Pantalla detectada, para el ajuste local de columnas del dashboard.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayEntry {
+    /// Identidad estable mientras no cambie el modelo ni el tamano fisico.
+    pub key: String,
+    pub name: String,
+    pub width_mm: i32,
+    pub height_mm: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f32,
+    /// La pantalla que contiene la ventana que hizo la consulta.
+    pub is_current: bool,
+}
+
+/// Clave local de una pantalla. Los monitores identicos comparten clave.
+#[cfg(desktop)]
+fn display_key(display: &display_info::DisplayInfo) -> String {
+    let name = if display.friendly_name.is_empty() {
+        display.name.as_str()
+    } else {
+        display.friendly_name.as_str()
+    };
+
+    if display.width_mm > 0 && display.height_mm > 0 {
+        format!("{name}|{}x{}", display.width_mm, display.height_mm)
+    } else {
+        format!("{name}|{}x{}", display.width, display.height)
+    }
+}
+
+/// Monitor que contiene la ventana (por su esquina superior izquierda).
+#[cfg(desktop)]
+fn current_display(window: &Window) -> Option<display_info::DisplayInfo> {
+    use display_info::DisplayInfo;
+
+    let position = window.outer_position().ok()?;
+    DisplayInfo::from_point(position.x, position.y)
+        .ok()
+        .or_else(|| {
+            DisplayInfo::all()
+                .ok()?
+                .into_iter()
+                .find(|display| display.is_primary)
+        })
+}
+
+/// Ancho fisico de la ventana en mm, proporcional al monitor que la contiene.
+#[cfg(desktop)]
+fn display_width_mm(display: &display_info::DisplayInfo, window_px: u32) -> Option<f64> {
+    if display.width_mm <= 0 || display.width == 0 {
+        return None;
+    }
+
+    Some(display.width_mm as f64 * window_px as f64 / display.width as f64)
+}
+
+#[cfg(desktop)]
+fn measure_columns(
+    window: &Window,
+    previous: u32,
+    overrides: Option<&HashMap<String, u32>>,
+) -> Option<u32> {
+    let scale = window.scale_factor().ok()?;
+    let inner = window.inner_size().ok()?;
+    if scale <= 0.0 || inner.width == 0 {
+        return None;
+    }
+
+    let display = current_display(window);
+    let mm = display
+        .as_ref()
+        .and_then(|display| display_width_mm(display, inner.width));
+
+    // El ajuste local del dispositivo manda sobre el calculo automatico.
+    if let (Some(display), Some(overrides)) = (display.as_ref(), overrides) {
+        if let Some(columns) = overrides.get(&display_key(display)) {
+            return Some((*columns).clamp(1, 64));
+        }
+    }
+
+    let css = inner.width as f64 / scale;
+    Some(choose_columns(css, mm, previous))
 }
 
 #[tauri::command]
@@ -410,6 +615,74 @@ pub fn screens_report(
     let previous = store.report(&label, &route, visible);
     sync_dashboard_fullscreen(&window, &store, &previous, &route);
     store.recompute_and_emit(window.app_handle());
+    store.snapshot(&label)
+}
+
+/// Pantallas conectadas, para elegir columnas en los ajustes.
+#[tauri::command]
+pub fn screens_displays(window: Window) -> Vec<DisplayEntry> {
+    #[cfg(desktop)]
+    {
+        use display_info::DisplayInfo;
+
+        let current = current_display(&window).map(|display| display_key(&display));
+        let Ok(displays) = DisplayInfo::all() else {
+            return Vec::new();
+        };
+
+        displays
+            .iter()
+            .map(|display| {
+                let key = display_key(display);
+                DisplayEntry {
+                    name: if display.friendly_name.is_empty() {
+                        display.name.clone()
+                    } else {
+                        display.friendly_name.clone()
+                    },
+                    width_mm: display.width_mm,
+                    height_mm: display.height_mm,
+                    width: display.width,
+                    height: display.height,
+                    scale_factor: display.scale_factor,
+                    is_current: current.as_deref() == Some(key.as_str()),
+                    key,
+                }
+            })
+            .collect()
+    }
+
+    #[cfg(not(desktop))]
+    {
+        let _ = window;
+        Vec::new()
+    }
+}
+
+/// Recalcula las columnas de esta ventana a partir de su tamano actual. La
+/// llama el frontend al entrar en el dashboard y tras redimensionar o mover la
+/// ventana. `overrides` es el ajuste local (clave de pantalla -> columnas).
+#[tauri::command]
+pub fn screens_report_geometry(
+    window: Window,
+    store: State<'_, ScreensStore>,
+    overrides: Option<HashMap<String, u32>>,
+) -> ScreensSnapshot {
+    let label = window.label().to_string();
+
+    #[cfg(desktop)]
+    {
+        let previous = store.columns(&label);
+        if let Some(columns) = measure_columns(&window, previous, overrides.as_ref()) {
+            if store.set_columns(&label, columns) {
+                store.recompute_and_emit(window.app_handle());
+            }
+        }
+    }
+
+    #[cfg(not(desktop))]
+    let _ = &overrides;
+
     store.snapshot(&label)
 }
 

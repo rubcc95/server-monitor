@@ -7,7 +7,14 @@
   import UsageCard from "./UsageCard.svelte";
   import { breakdownOf, buildDonut, clampPct, snapshotOf } from "./serverView";
 
-  let { id }: { id: number } = $props();
+  let {
+    id,
+    variant = "page",
+  }: {
+    id: number;
+    /** `lane` adapta la tarjeta al carril del dashboard. */
+    variant?: "page" | "lane";
+  } = $props();
 
   const server = $derived(monitor.servers.find((s) => s.id === id) ?? null);
   const row = $derived(server ? snapshotOf(server, id) : null);
@@ -40,5 +47,6 @@
     warn={limits?.mem.warn}
     crit={limits?.mem.crit}
     donut={ramData}
+    {variant}
   />
 </Card>

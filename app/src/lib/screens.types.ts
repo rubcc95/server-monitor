@@ -5,6 +5,8 @@ export interface ScreenRole {
 	presenter: boolean;
 	/** Carriles de servidor asignados a esta ventana. */
 	lanes: number[];
+	/** Columnas (carriles) que ocupa esta ventana en el dashboard. */
+	columns: number;
 	/** Numero total de carriles del reparto. */
 	laneCount: number;
 	/** Carriles de cada ventana, para saber que servidores estan en otras pantallas. */
@@ -26,6 +28,7 @@ export interface ScreensSnapshot {
 export const EMPTY_ROLE: ScreenRole = {
 	presenter: false,
 	lanes: [],
+	columns: 0,
 	laneCount: 0,
 	laneOwners: {},
 	notifier: false,

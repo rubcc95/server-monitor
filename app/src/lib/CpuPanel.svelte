@@ -13,7 +13,14 @@
     snapshotOf,
   } from "./serverView";
 
-  let { id }: { id: number } = $props();
+  let {
+    id,
+    variant = "page",
+  }: {
+    id: number;
+    /** `lane` adapta la tarjeta al carril del dashboard. */
+    variant?: "page" | "lane";
+  } = $props();
 
   /** Vista del desglose de CPU: por proceso o por tipo de consumo. */
   let cpuView = $state<"process" | "type">("process");
@@ -62,6 +69,7 @@
     warn={limits?.cpu.warn}
     crit={limits?.cpu.crit}
     donut={cpuView === "process" ? cpuData : cpuTypeData}
+    {variant}
   />
 </Card>
 

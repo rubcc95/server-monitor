@@ -8,6 +8,8 @@
 		thickness = 20,
 		centerValue = '',
 		centerLabel = '',
+		valueFontSize = undefined,
+		labelFontSize = undefined,
 		activeKey = null,
 		onHover
 	}: {
@@ -16,6 +18,9 @@
 		thickness?: number;
 		centerValue?: string;
 		centerLabel?: string;
+		/** Tamano del texto central en px; si se omite, usa el del CSS. */
+		valueFontSize?: number;
+		labelFontSize?: number;
 		/** Segmento resaltado desde fuera (leyenda o tabla). */
 		activeKey?: string | null;
 		onHover?: (key: string | null) => void;
@@ -117,11 +122,25 @@
 				onmouseleave={hideTooltip}
 			/>
 		{/each}
-		<text x={center} y={center - 2} text-anchor="middle" dominant-baseline="middle" class="value">
+		<text
+			x={center}
+			y={center - 2}
+			text-anchor="middle"
+			dominant-baseline="middle"
+			class="value"
+			style:font-size={valueFontSize ? `${valueFontSize}px` : undefined}
+		>
 			{displayValue}
 		</text>
 		{#if centerLabel}
-			<text x={center} y={center + 18} text-anchor="middle" dominant-baseline="middle" class="label">
+			<text
+				x={center}
+				y={center + (valueFontSize && valueFontSize > 24 ? 24 : 18)}
+				text-anchor="middle"
+				dominant-baseline="middle"
+				class="label"
+				style:font-size={labelFontSize ? `${labelFontSize}px` : undefined}
+			>
 				{centerLabel}
 			</text>
 		{/if}

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { fade } from "svelte/transition";
   import ServerLane from "../../lib/ServerLane.svelte";
   import ServerOverview from "../../lib/ServerOverview.svelte";
   import Marquee from "../../lib/Marquee.svelte";
@@ -7,6 +8,7 @@
   import { logs } from "../../lib/logs.svelte";
   import { alerts } from "../../lib/alerts.svelte";
   import { screens } from "../../lib/screens.svelte";
+  import { COLUMNS_STORAGE_KEY, webColumns } from "../../lib/displayColumns";
   import { toasts } from "../../lib/toasts.svelte";
   import {
     STEP_MS,
@@ -24,8 +26,6 @@
   /** Filas a mostrar antes de poder medir el listado. */
   const FALLBACK_ROWS = 8;
 
-  type Lane = 0 | 1;
-
   type FeedItem = {
     kind: "alert" | "log";
     id: number;
@@ -35,7 +35,7 @@
 
   /** Servidor elegido a mano que ahora mismo no ocupa ningun carril. */
   let pinned = $state<{
-    lane: Lane;
+    lane: number;
     index: number;
     since: number;
     until: number;
@@ -44,6 +44,8 @@
   let now = $state(Date.now());
   /** Alto disponible del listado, medido del DOM. */
   let rowsHeight = $state(0);
+  /** Override local de columnas en web; `null` es automatico. */
+  let webOverride = $state<number | null>(__WEB__ ? webColumns() : null);
 
   const servers = $derived(monitor.servers);
   /** Solo cambian cuando cambia la lista, no con cada snapshot. */
@@ -92,12 +94,20 @@
   // ---------------------------------------------------------------------------
   const managed = $derived(screens.managed);
   const isPresenter = $derived(managed ? screens.role.presenter : true);
-  const secondaryIsFeed = $derived(
+
+  /** Columnas: Rust en escritorio, ajuste local o dos por defecto en web. */
+  const columns = $derived(
+    managed ? screens.role.columns || 2 : (webOverride ?? 2),
+  );
+  const slots = $derived(Array.from({ length: columns }, (_, index) => index));
+
+  /** El ultimo carril del presentador muestra el feed cuando hay algo. */
+  const lastIsFeed = $derived(
     isPresenter && (feed.length > 0 || logs.loading || logs.error),
   );
 
   /** Carril global del reparto de Rust; en web los carriles son 0 y 1. */
-  function globalLane(lane: Lane): number {
+  function globalLane(lane: number): number {
     return managed ? (screens.role.lanes[lane] ?? -1) : lane;
   }
 
@@ -126,18 +136,18 @@
       : null,
   );
 
-  function laneIndex(lane: Lane): number {
+  function laneIndex(lane: number): number {
     const current = pinnedEntry;
     if (current && current.lane === lane) return current.index;
     if (serverCount === 0) return -1;
     if (managed) return laneIndexFor(globalLane(lane));
-    // En web los dos carriles arrancan en mitades distintas de la lista.
-    return lane === 0
-      ? stepAt(now, 0) % serverCount
-      : (stepAt(now, 1) + Math.ceil(serverCount / 2)) % serverCount;
+    if (lane >= serverCount) return -1;
+    // En web los carriles arrancan repartidos por la lista.
+    const offset = Math.ceil((serverCount * lane) / columns);
+    return (stepAt(now, lane) + offset) % serverCount;
   }
 
-  function laneSubstate(lane: Lane): Substate {
+  function laneSubstate(lane: number): Substate {
     const current = pinnedEntry;
     if (current && current.lane === lane) {
       return substateFromElapsed(now - current.since);
@@ -146,14 +156,9 @@
     return substateAt(now, laneId < 0 ? lane : laneId);
   }
 
-  const primaryIndex = $derived(laneIndex(0));
-  const secondaryIndex = $derived(laneIndex(1));
-  const primarySubstate = $derived(laneSubstate(0));
-  const secondarySubstate = $derived(laneSubstate(1));
-
   /** La vista general nunca tapa el feed mientras haya algo que enseñar. */
   const showOverview = $derived(
-    serverCount > 0 && overviewAt(now) && !secondaryIsFeed,
+    serverCount > 0 && overviewAt(now) && !lastIsFeed,
   );
 
   /** Servidores que ahora mismo estan en otra pantalla. */
@@ -181,7 +186,7 @@
     });
   }
 
-  function select(lane: Lane, index: number): void {
+  function select(lane: number, index: number): void {
     if (managed) {
       if (screens.role.laneCount === 0) return;
       const from = globalLane(lane);
@@ -209,78 +214,101 @@
 
     const onVisibility = (): void => {
       now = Date.now();
-      // Al volver a la ventana se recuperan los logs del periodo oculto.
-      if (document.visibilityState === "visible") void logs.load();
+      // Al volver a la ventana se recuperan los logs del periodo oculto y se
+      // relee el ajuste local de columnas (puede haber cambiado en otra ventana).
+      if (document.visibilityState === "visible") {
+        void logs.load();
+        if (screens.managed) void screens.reportGeometry();
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
 
+    // Cambios hechos en otra pestana del navegador.
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key === COLUMNS_STORAGE_KEY) webOverride = webColumns();
+    };
+    window.addEventListener("storage", onStorage);
+
     const clock = window.setInterval(() => (now = Date.now()), 1000);
+
+    // La ventana acaba de entrar en fullscreen: Rust necesita el tamano real
+    // para decidir cuantas columnas caben.
+    const geometry = screens.managed
+      ? window.setTimeout(() => void screens.reportGeometry(), 300)
+      : null;
 
     return () => {
       resumeToasts();
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("storage", onStorage);
       window.clearInterval(clock);
+      if (geometry !== null) window.clearTimeout(geometry);
     };
   });
 </script>
 
 <div class="screen">
-  {#if showOverview}
-    <div class="overview">
-      <ServerOverview {servers} />
-    </div>
-  {:else}
-    <ServerLane
-      {servers}
-      {elsewhere}
-      index={primaryIndex}
-      substate={primarySubstate}
-      onSelect={(index) => select(0, index)}
-    />
-
-    {#if !secondaryIsFeed && servers.length > 0}
-      <!-- Sin logs ni tareas pendientes: segundo carril de servidores. -->
-      {#if secondaryIndex >= 0}
-        <ServerLane
-          {servers}
-          {elsewhere}
-          index={secondaryIndex}
-          substate={secondarySubstate}
-          onSelect={(index) => select(1, index)}
-        />
+  <div class="stage">
+    {#key showOverview}
+      {#if showOverview}
+        <div
+          class="overview"
+          in:fade={{ duration: 450 }}
+          out:fade={{ duration: 200 }}
+        >
+          <ServerOverview {servers} />
+        </div>
       {:else}
-        <p class="feed-empty">Sin más servidores</p>
+        <div
+          class="lanes"
+          style="--columns: {columns}"
+          in:fade={{ duration: 450 }}
+          out:fade={{ duration: 200 }}
+        >
+          {#each slots as slot (slot)}
+            {#if slot === columns - 1 && lastIsFeed}
+              <!-- El ultimo carril del presentador es el feed de alertas/logs. -->
+              <section class="feed-panel" aria-label="Alertas">
+                {#if feed.length === 0}
+                  {#if logs.loading}
+                    <p class="feed-empty">Cargando…</p>
+                  {:else if logs.error}
+                    <p class="feed-empty error">No se pudieron cargar las alertas</p>
+                  {:else}
+                    <p class="feed-empty ok">Todo en orden! (Por ahora)</p>
+                  {/if}
+                {:else}
+                  <ul class="rows" bind:clientHeight={rowsHeight}>
+                    {#each shownFeed as item (item.kind + "-" + item.id)}
+                      {@const entry = item.entry}
+                      <li class="row {entry.mode}" class:alert={item.kind === "alert"}>
+                        <div class="row-top">
+                          <Marquee
+                            class="source"
+                            text={entry.source || entry.domain || ""}
+                          />
+                          <span class="time">{timeOf(entry.createdAt)}</span>
+                        </div>
+                        <Marquee class="message" text={entry.message} />
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+              </section>
+            {:else}
+              <ServerLane
+                {servers}
+                {elsewhere}
+                index={laneIndex(slot)}
+                substate={laneSubstate(slot)}
+                onSelect={(index) => select(slot, index)}
+              />
+            {/if}
+          {/each}
+        </div>
       {/if}
-    {:else}
-      <section class="feed-panel" aria-label="Alertas">
-        {#if feed.length === 0}
-          {#if logs.loading}
-            <p class="feed-empty">Cargando…</p>
-          {:else if logs.error}
-            <p class="feed-empty error">No se pudieron cargar las alertas</p>
-          {:else}
-            <p class="feed-empty ok">Todo en orden! (Por ahora)</p>
-          {/if}
-        {:else}
-          <ul class="rows" bind:clientHeight={rowsHeight}>
-            {#each shownFeed as item (item.kind + "-" + item.id)}
-              {@const entry = item.entry}
-              <li class="row {entry.mode}" class:alert={item.kind === "alert"}>
-                <div class="row-top">
-                  <Marquee
-                    class="source"
-                    text={entry.source || entry.domain || ""}
-                  />
-                  <span class="time">{timeOf(entry.createdAt)}</span>
-                </div>
-                <Marquee class="message" text={entry.message} />
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </section>
-    {/if}
-  {/if}
+    {/key}
+  </div>
 
   <!-- Flotante y oculto: aparece al acercar el raton a la esquina. -->
   <div class="more-zone">
@@ -296,22 +324,39 @@
 <style>
   .screen {
     position: relative;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    gap: 1rem;
+    display: flex;
     box-sizing: border-box;
     flex: 1 1 auto;
     min-height: 0;
     padding: 1rem 1rem;
   }
 
+  /* Las dos capas se cruzan en el mismo sitio durante el fade. */
+  .stage {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .lanes,
   .overview {
+    position: absolute;
+    inset: 0;
     display: grid;
-    grid-column: 1 / -1;
-    height: 100%;
+    gap: 1rem;
     min-height: 0;
     overflow: hidden;
+  }
+
+  .lanes {
+    grid-template-columns: repeat(var(--columns, 2), minmax(0, 1fr));
+  }
+
+  .overview {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
   }
 
   .feed-panel {

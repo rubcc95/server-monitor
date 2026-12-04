@@ -5,7 +5,10 @@ mod updater;
 
 #[cfg(desktop)]
 use screens::open_screen_window;
-use screens::{screens_me, screens_report, screens_select, ScreensStore};
+use screens::{
+    screens_displays, screens_me, screens_report, screens_report_geometry, screens_select,
+    ScreensStore,
+};
 use tauri::{Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -28,8 +31,10 @@ pub fn run() {
     .plugin(tauri_plugin_notification::init())
     .manage(ScreensStore::new())
     .invoke_handler(tauri::generate_handler![
+      screens_displays,
       screens_me,
       screens_report,
+      screens_report_geometry,
       screens_select
     ])
     .on_window_event(|window, event| {
