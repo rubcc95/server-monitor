@@ -1,8 +1,8 @@
 //! Auto-actualizacion del binario de escritorio.
 //!
-//! Consulta la ultima release de GitHub, descarga el binario de esta
-//! plataforma junto al ejecutable (`<exe>.new`) y, al salir la app, lo pone
-//! en lugar del actual. El siguiente arranque ya es la version nueva.
+//! Consulta las releases de GitHub, descarga el binario de esta plataforma
+//! junto al ejecutable (`<exe>.new`) y, al salir la app, lo pone en lugar del
+//! actual. El siguiente arranque ya es la version nueva.
 
 use std::fs;
 use std::io::Write;
@@ -15,8 +15,10 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_http::reqwest;
 
-const LATEST_RELEASE_URL: &str =
-    "https://api.github.com/repos/rubcc95/server-monitor/releases/latest";
+// Lista de releases (no solo `latest`): la ultima release no siempre trae el
+// binario de escritorio, porque desktop.yml solo compila si cambia app/.
+const RELEASES_URL: &str =
+    "https://api.github.com/repos/rubcc95/server-monitor/releases?per_page=30";
 const USER_AGENT: &str = "server-monitor-updater";
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -31,6 +33,10 @@ pub struct UpdaterState {
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     assets: Vec<Asset>,
 }
 
@@ -98,14 +104,14 @@ async fn check(app: &AppHandle) -> Res<()> {
 
     let client = reqwest::Client::builder().user_agent(USER_AGENT).build()?;
     let body = client
-        .get(LATEST_RELEASE_URL)
+        .get(RELEASES_URL)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await?
         .error_for_status()?
         .bytes()
         .await?;
-    let release: Release = serde_json::from_slice(&body)?;
+    let releases: Vec<Release> = serde_json::from_slice(&body)?;
 
     let state = app.state::<UpdaterState>();
     let current = app.package_info().version.to_string();
@@ -117,18 +123,27 @@ async fn check(app: &AppHandle) -> Res<()> {
         .map(|(v, _)| v.clone())
         .unwrap_or(current);
 
-    let (Some(remote), Some(local)) = (parse_version(&release.tag_name), parse_version(&installed))
-    else {
-        return Err(format!("version no valida: {} / {installed}", release.tag_name).into());
+    let local = parse_version(&installed)
+        .ok_or_else(|| format!("version no valida: {installed}"))?;
+
+    // La version mas alta publicada (no borrador ni prerelease) que traiga
+    // binario para esta plataforma.
+    let best = releases
+        .iter()
+        .filter(|r| !r.draft && !r.prerelease)
+        .filter_map(|r| {
+            let version = parse_version(&r.tag_name)?;
+            let asset = r.assets.iter().find(|a| a.name == asset_name)?;
+            Some((version, r, asset))
+        })
+        .max_by_key(|(version, _, _)| *version);
+
+    let Some((remote, release, asset)) = best else {
+        return Ok(());
     };
     if remote <= local {
         return Ok(());
     }
-
-    // La release puede no traer binario de escritorio si app/ no cambio.
-    let Some(asset) = release.assets.iter().find(|a| a.name == asset_name) else {
-        return Ok(());
-    };
 
     let exe = std::env::current_exe()?;
     let target = with_suffix(&exe, ".new");

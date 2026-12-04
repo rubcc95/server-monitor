@@ -162,5 +162,22 @@ mod imp {
 
 pub use imp::{acquire, is_running};
 
+/// Como `acquire`, pero reintenta hasta `timeout`: tras una actualizacion, el
+/// proceso nuevo arranca mientras el anterior aun no ha terminado.
+pub fn acquire_wait(timeout: std::time::Duration) -> Result<(), String> {
+	let deadline = std::time::Instant::now() + timeout;
+	loop {
+		match acquire() {
+			Ok(()) => return Ok(()),
+			Err(error) => {
+				if std::time::Instant::now() >= deadline {
+					return Err(error);
+				}
+			}
+		}
+		std::thread::sleep(std::time::Duration::from_millis(250));
+	}
+}
+
 #[cfg(target_os = "linux")]
 pub use imp::{pid_path, state_dir};

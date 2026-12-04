@@ -8,7 +8,7 @@
 use std::{
 	fs::{self, OpenOptions},
 	io::{self, IsTerminal, Write},
-	path::PathBuf,
+	path::{Path, PathBuf},
 	process::{Command, Stdio},
 	time::Duration,
 };
@@ -33,7 +33,9 @@ pub fn run(args: Args) -> Result<(), String> {
 	let password = resolve_password(&server_url, &user, args.password)?;
 	let name = resolve_name(args.name)?;
 
-	let (pid, log_path) = spawn_agent(&server_url, &user, &password, &name)?;
+	let exe = std::env::current_exe()
+		.map_err(|error| format!("no se pudo localizar el ejecutable: {error}"))?;
+	let (pid, log_path) = spawn_agent(&exe, &server_url, &user, &password, &name)?;
 
 	println!();
 	println!("Agente listo: {name}");
@@ -291,7 +293,8 @@ fn log_path() -> Option<PathBuf> {
 /// terminales que matan el arbol de procesos al cerrar la pestana; si el job
 /// del terminal no lo permite, se relanza sin esa opcion.
 #[cfg(windows)]
-fn spawn_agent(
+pub fn spawn_agent(
+	exe: &Path,
 	server_url: &str,
 	user: &str,
 	password: &str,
@@ -304,12 +307,9 @@ fn spawn_agent(
 
 	const BASE_FLAGS: u32 = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
 
-	let exe = std::env::current_exe()
-		.map_err(|error| format!("no se pudo localizar el ejecutable: {error}"))?;
-
 	let attempt = |flags: u32| -> std::io::Result<(std::process::Child, Option<PathBuf>)> {
 		let (stdout, stderr, log_path) = log_stdio();
-		let child = Command::new(&exe)
+		let child = Command::new(exe)
 			.arg("--agent")
 			.arg("--server-url")
 			.arg(server_url)
@@ -339,7 +339,8 @@ fn spawn_agent(
 /// En Linux el hijo se coloca en su propio grupo de procesos para que el
 /// cierre de la terminal donde corre el lanzador no le envie `SIGHUP`.
 #[cfg(target_os = "linux")]
-fn spawn_agent(
+pub fn spawn_agent(
+	exe: &Path,
 	server_url: &str,
 	user: &str,
 	password: &str,
@@ -347,11 +348,8 @@ fn spawn_agent(
 ) -> Result<(u32, Option<PathBuf>), String> {
 	use std::os::unix::process::CommandExt;
 
-	let exe = std::env::current_exe()
-		.map_err(|error| format!("no se pudo localizar el ejecutable: {error}"))?;
-
 	let (stdout, stderr, log_path) = log_stdio();
-	let child = Command::new(&exe)
+	let child = Command::new(exe)
 		.arg("--agent")
 		.arg("--server-url")
 		.arg(server_url)

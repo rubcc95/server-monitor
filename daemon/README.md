@@ -36,6 +36,15 @@ Si el programa se ejecuta y ya había un agente en marcha, preguntará
 - O ejecútalo con `--stop`, que lo para sin preguntar.
 - `--status` solo dice si hay un agente en ejecución.
 
+## Actualizaciones
+
+El agente comprueba cada 6 horas (y un minuto después de arrancar) si hay una
+versión nueva en GitHub con binario para su sistema. Si la hay, la descarga
+junto a su ejecutable, comprueba el tamaño y el sha256, verifica que el binario
+arranca, lo instala y se relanza con la misma configuración.
+
+Para desactivarlo, arranca el agente con `--no-update`.
+
 ## Dónde está el log
 
 - **Windows**: `%LOCALAPPDATA%\PleskAgent\agent.log`

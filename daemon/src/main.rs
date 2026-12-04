@@ -16,6 +16,7 @@ mod instance;
 mod ipc;
 mod payload;
 mod setup;
+mod updater;
 
 #[cfg(not(any(windows, target_os = "linux")))]
 compile_error!("el agente Daemon solo compila para Windows y Linux");
@@ -70,6 +71,10 @@ struct Args {
 	/// Dice si hay un agente en ejecucion.
 	#[arg(long, conflicts_with_all = ["stop", "agent"])]
 	status: bool,
+
+	/// No busca actualizaciones del agente.
+	#[arg(long)]
+	no_update: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -381,7 +386,8 @@ fn send_heartbeat(
 }
 
 fn run_agent(args: &Args) -> Result<(), String> {
-	instance::acquire()?;
+	instance::acquire_wait(Duration::from_secs(20))?;
+	updater::start(!args.no_update);
 
 	let server_url = args
 		.server_url
@@ -420,6 +426,8 @@ fn run_agent(args: &Args) -> Result<(), String> {
 	let mut reporter = LogReporter::new(&agent, &server_url, &name);
 	// El primer snapshot se envia en el primer ciclo; despues manda `interval`.
 	let mut next_snapshot = Instant::now();
+	// Verdadero cuando el proceso se sustituye por una version nueva.
+	let mut restarting = false;
 
 	let stop = ipc::StopEvent::create()?;
 	#[cfg(windows)]
@@ -569,10 +577,44 @@ fn run_agent(args: &Args) -> Result<(), String> {
 
 		// Despierta con la cadencia mas corta: si toca snapshot se envia, y si
 		// no, un latido. Asi el agente sigue vivo sin esperar `interval`.
+		// Actualizacion descargada: se sustituye el binario y se relanza. El
+		// aviso de caida se omite, el relevo dura menos que un latido.
+		if let Some((version, staged)) = updater::take_staged() {
+			let exe = updater::exe_path();
+			match updater::install(&exe, &staged, &version) {
+				Ok(()) => {
+					eprintln!("[agent] actualizado a {version}; relanzando");
+					forget_token();
+					match setup::spawn_agent(&exe, &server_url, &api_user, &api_pass, &name) {
+						Ok(_) => {
+							restarting = true;
+							break;
+						}
+						Err(error) => {
+							eprintln!("[agent] no se pudo relanzar {version}: {error}");
+						}
+					}
+				}
+				Err(error) => {
+					let _ = std::fs::remove_file(&staged);
+					let message = format!("no se pudo instalar la actualizacion {version}: {error}");
+					eprintln!("[agent] {message}");
+					if let Some(current) = session.as_mut() {
+						reporter.report(current, "warn", message);
+					}
+				}
+			}
+		}
+
 		let wait = heartbeat.min(interval);
 		if stop.wait(wait) {
 			break;
 		}
+	}
+
+	if restarting {
+		eprintln!("[agent] relevo al proceso actualizado");
+		return Ok(());
 	}
 
 	// Parada pedida por el lanzador: el mismo aviso que Ctrl+C o el apagado.
