@@ -183,7 +183,7 @@ jobs:
         run: |
           set -euo pipefail
           BUILD_TOOLS="$ANDROID_HOME/build-tools/${BUILD_TOOLS_VERSION}"
-          VERSION=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          VERSION=$(node -p "require('./package.json').version")
           OUT_DIR="app/src-tauri/gen/android/app/build/outputs/apk"
           mkdir -p dist
 
