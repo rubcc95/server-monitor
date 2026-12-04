@@ -2,7 +2,7 @@ name: Desktop
 
 # Se lanza al subir un tag de version (npm version X.Y.Z && git push --follow-tags).
 # Solo compila si desde el tag anterior ha cambiado algo de app/ o shared/.
-# workflow_dispatch compila sin publicar nada.
+# workflow_dispatch compila sin publicar release: deja los binarios como artefactos.
 on:
   push:
     tags: ['v*']
@@ -130,11 +130,23 @@ jobs:
         run: npm run tauri build -- --no-bundle
 
       # Binario suelto (sin zip) con nombre unico por plataforma.
+      - name: Prepare binary
+        shell: bash
+        run: cp "app/src-tauri/target/release/${{ matrix.binary }}" "${{ matrix.asset }}"
+
       - name: Upload binary to release
         if: github.ref_type == 'tag'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          cp "app/src-tauri/target/release/${{ matrix.binary }}" "${{ matrix.asset }}"
-          gh release upload "$GITHUB_REF_NAME" "${{ matrix.asset }}" --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$GITHUB_REF_NAME" "${{ matrix.asset }}" --clobber --repo "$GITHUB_REPOSITORY"
+
+      # Ejecucion manual: sin release, el binario queda como artefacto del run.
+      - name: Upload binary as artifact
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 30
