@@ -8,7 +8,7 @@
 	import { alerts } from '../../lib/alerts.svelte';
 	import { logs } from '../../lib/logs.svelte';
 	import { toasts } from '../../lib/toasts.svelte';
-	import type { LogRow } from '../../lib/types';
+	import type { AlertRow, LogRow } from '../../lib/types';
 
 	type ModeFilter = 'all' | 'error' | 'warn' | 'info';
 
@@ -134,7 +134,7 @@
 			.filter((entry) => {
 				if (mode !== 'all' && entry.mode !== mode) return false;
 				if (!query) return true;
-				const haystack = `${entry.source} ${entry.domain ?? ''} ${entry.code ?? ''} ${entry.message}`;
+				const haystack = `${entry.source ?? ''} ${entry.domain ?? ''} ${entry.code ?? ''} ${entry.message}`;
 				return haystack.toLowerCase().includes(query);
 			})
 			.sort((a, b) => {
@@ -145,6 +145,19 @@
 
 	function labelOf(value: LogRow['mode']): string {
 		return value === 'error' ? 'Error' : value === 'warn' ? 'Aviso' : 'Info';
+	}
+
+	/** Tooltip de la cabecera: solo con las partes que existen. */
+	function headTitle(entry: LogRow | AlertRow): string {
+		return [
+			labelOf(entry.mode),
+			formatTime(entry.createdAt),
+			entry.source,
+			entry.domain,
+			entry.code !== undefined ? `#${entry.code}` : null
+		]
+			.filter((part): part is string => Boolean(part))
+			.join(' · ');
 	}
 
 	function formatTime(value: number): string {
@@ -193,11 +206,11 @@
 					<div class="head">
 						<div
 							class="head-info"
-							title={`${labelOf(alert.mode)} · ${formatTime(alert.createdAt)} · ${alert.source}${alert.domain ? ` · ${alert.domain}` : ''}${alert.code !== undefined ? ` · #${alert.code}` : ''}`}
+							title={headTitle(alert)}
 						>
 							<span class="mode">{labelOf(alert.mode)}</span>
 							<span class="time">{formatTime(alert.createdAt)}</span>
-							<span class="source">{alert.source}</span>
+							{#if alert.source}<span class="source">{alert.source}</span>{/if}
 							{#if alert.domain}<span class="domain">{alert.domain}</span>{/if}
 							{#if alert.code !== undefined}<span class="code">#{alert.code}</span>{/if}
 						</div>
@@ -243,11 +256,11 @@
 				<div class="head">
 					<div
 						class="head-info"
-						title={`${labelOf(log.mode)} · ${formatTime(log.createdAt)} · ${log.source}${log.domain ? ` · ${log.domain}` : ''}${log.code !== undefined ? ` · #${log.code}` : ''}`}
+						title={headTitle(log)}
 					>
 						<span class="mode">{labelOf(log.mode)}</span>
 						<span class="time">{formatTime(log.createdAt)}</span>
-						<span class="source">{log.source}</span>
+						{#if log.source}<span class="source">{log.source}</span>{/if}
 						{#if log.domain}<span class="domain">{log.domain}</span>{/if}
 						{#if log.code !== undefined}<span class="code">#{log.code}</span>{/if}
 					</div>

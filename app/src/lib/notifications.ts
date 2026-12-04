@@ -43,7 +43,7 @@ export async function ensureNotificationPermission(): Promise<boolean> {
 
 /** Evita repetir el mismo aviso en rafaga. */
 export function shouldNotify(log: LogRow): boolean {
-	return dedupe(`log|${log.mode}|${log.source}|${log.domain ?? ''}|${log.message}`);
+	return dedupe(`log|${log.mode}|${log.source ?? ''}|${log.domain ?? ''}|${log.message}`);
 }
 
 /** Una alerta concreta solo notifica una vez. */
@@ -62,7 +62,7 @@ function dedupe(key: string): boolean {
 }
 
 function titleOf(log: LogRow): string {
-	return `${log.mode === 'error' ? 'Error' : 'Aviso'}: ${log.source}`;
+	return `${log.mode === 'error' ? 'Error' : 'Aviso'}: ${log.source ?? log.domain ?? ''}`;
 }
 
 function bodyOf(entry: Pick<LogRow, 'domain' | 'code' | 'message'>): string {
@@ -93,6 +93,6 @@ export async function notifyLog(log: LogRow): Promise<void> {
 
 /** Notificacion del sistema cuando se activa una alerta. */
 export async function notifyAlert(alert: AlertRow): Promise<void> {
-	await send(`Alerta: ${alert.source}`, bodyOf(alert));
+	await send(`Alerta: ${alert.source ?? alert.domain ?? ''}`, bodyOf(alert));
 }
 

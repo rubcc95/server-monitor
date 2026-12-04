@@ -65,7 +65,7 @@ class ToastStore {
 				id,
 				kind: 'log',
 				mode: modeOf(log),
-				title: log.source,
+				title: log.source ?? log.domain ?? '',
 				body: bodyOf(log),
 				color: log.color
 			}
@@ -85,7 +85,7 @@ class ToastStore {
 				id: ++this.#seq,
 				kind: 'alert',
 				mode: modeOf(alert),
-				title: alert.source,
+				title: alert.source ?? alert.domain ?? '',
 				body: bodyOf(alert),
 				color: alert.color,
 				alertId: alert.id

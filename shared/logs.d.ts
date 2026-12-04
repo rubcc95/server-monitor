@@ -3,7 +3,8 @@
 export interface Log {
 	mode: 'error' | 'warn' | 'info';
 	code?: number;
-	source: string;
+	/** Origen del log; si falta, se muestra el dominio en su lugar. */
+	source: string | null;
 	domain?: string;
 	message: string;
 	/** Color CSS opcional con el que se resalta el aviso. */

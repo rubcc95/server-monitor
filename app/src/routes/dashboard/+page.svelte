@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import ServerLane from "../../lib/ServerLane.svelte";
   import ServerOverview from "../../lib/ServerOverview.svelte";
+  import Marquee from "../../lib/Marquee.svelte";
   import { monitor } from "../../lib/monitor.svelte";
   import { logs } from "../../lib/logs.svelte";
   import { alerts } from "../../lib/alerts.svelte";
@@ -180,10 +181,6 @@
     });
   }
 
-  function modeLabel(mode: "error" | "warn" | "info"): string {
-    return mode === "error" ? "Error" : mode === "warn" ? "Aviso" : "Info";
-  }
-
   function select(lane: Lane, index: number): void {
     if (managed) {
       if (screens.role.laneCount === 0) return;
@@ -270,16 +267,13 @@
               {@const entry = item.entry}
               <li class="row {entry.mode}" class:alert={item.kind === "alert"}>
                 <div class="row-top">
-                  <span class="mode">{modeLabel(entry.mode)}</span>
-                  <span class="source">{entry.source}</span>
-                  {#if entry.domain}<span class="domain">{entry.domain}</span
-                    >{/if}
-                  {#if entry.code !== undefined}<span class="code"
-                      >#{entry.code}</span
-                    >{/if}
+                  <Marquee
+                    class="source"
+                    text={entry.source || entry.domain || ""}
+                  />
                   <span class="time">{timeOf(entry.createdAt)}</span>
                 </div>
-                <p class="message" title={entry.message}>{entry.message}</p>
+                <Marquee class="message" text={entry.message} />
               </li>
             {/each}
           </ul>
@@ -425,70 +419,28 @@
     display: flex;
     align-items: baseline;
     gap: 0.6rem;
-    overflow: hidden;
-    font-size: clamp(0.8rem, 1.45vh, 1.05rem);
-    white-space: nowrap;
+    min-width: 0;
   }
 
-  .mode {
-	font-size: 1.7rem;
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
-  .row.error .mode {
-    color: #f87171;
-  }
-
-  .row.warn .mode {
-    color: #fbbf24;
-  }
-
-  .row.info .mode {
-    color: #38bdf8;
-  }
-
-  .source {
-	font-size: 2rem;
-    overflow: hidden;
+  .row-top :global(.source) {
+    flex: 1 1 auto;
     color: #e2e8f0;
+    font-size: 2rem;
     font-weight: 700;
-    text-overflow: ellipsis;
-  }
-
-  .domain,
-  .code {
-	font-size: 1.5rem;
-    overflow: hidden;
-    color: #94a3b8;
-    text-overflow: ellipsis;
-  }
-
-  .code {
-    font-family: ui-monospace, monospace;
   }
 
   .time {
-	font-size: 1.5rem;
     flex: 0 0 auto;
     margin-left: auto;
     color: #64748b;
+    font-size: 1.5rem;
     font-variant-numeric: tabular-nums;
   }
 
-  .message {
-    display: -webkit-box;
-    margin: 0;
-    overflow: hidden;
-	font-size: 100px;
-    overflow-wrap: anywhere;
+  .row :global(.message) {
     color: #e2e8f0;
     font-size: clamp(1.55rem, 2.1vh, 2.05rem);
     line-height: 1.3;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 1;
-    line-clamp: 1;
   }
 
   /* Zona invisible en la esquina: da margen para "acercarse" al boton. */

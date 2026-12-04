@@ -164,7 +164,7 @@ ${PROCESS_COLUMNS_SQL},
 		created_at BIGINT NOT NULL,
 		mode VARCHAR(8) NOT NULL,
 		code INT NULL,
-		source VARCHAR(255) NOT NULL,
+		source VARCHAR(255) NULL,
 		domain VARCHAR(255) NULL,
 		message TEXT NOT NULL,
 		color VARCHAR(64) NULL,
@@ -179,7 +179,7 @@ ${PROCESS_COLUMNS_SQL},
 		created_at BIGINT NOT NULL,
 		mode VARCHAR(8) NOT NULL,
 		code INT NULL,
-		source VARCHAR(255) NOT NULL,
+		source VARCHAR(255) NULL,
 		domain VARCHAR(255) NULL,
 		message TEXT NOT NULL,
 		color VARCHAR(64) NULL,
@@ -286,7 +286,7 @@ interface LogDbRow extends RowDataPacket {
 	created_at: number;
 	mode: string;
 	code: number | null;
-	source: string;
+	source: string | null;
 	domain: string | null;
 	message: string;
 	color: string | null;

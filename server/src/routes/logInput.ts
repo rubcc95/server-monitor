@@ -24,14 +24,20 @@ export function parseLog(body: unknown): Log | null {
 	const mode = parseMode(body.mode);
 	if (!mode) return null;
 
+	if (body.source !== undefined && body.source !== null && typeof body.source !== 'string') {
+		return null;
+	}
 	const source = typeof body.source === 'string' ? body.source.trim() : '';
-	if (!source || source.length > MAX_SOURCE) return null;
+	if (source.length > MAX_SOURCE) return null;
 
 	const message = typeof body.message === 'string' ? body.message.trim() : '';
 	if (!message || message.length > MAX_MESSAGE) return null;
 
 	const domain = typeof body.domain === 'string' ? body.domain.trim() : '';
 	if (domain.length > MAX_DOMAIN) return null;
+
+	// Sin source se muestra el dominio: al menos uno de los dos es obligatorio.
+	if (!source && !domain) return null;
 
 	const color = typeof body.color === 'string' ? body.color.trim() : '';
 	if (color.length > MAX_COLOR || (color && !COLOR_RE.test(color))) return null;
@@ -44,7 +50,7 @@ export function parseLog(body: unknown): Log | null {
 
 	if (body.read !== undefined && typeof body.read !== 'boolean') return null;
 
-	const log: Log = { mode, source, message };
+	const log: Log = { mode, source: source || null, message };
 	if (code !== undefined) log.code = code;
 	if (domain) log.domain = domain;
 	if (color) log.color = color;
