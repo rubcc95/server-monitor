@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, Window};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
+#[cfg(desktop)]
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 /// Reparto que recibe cada ventana.
 #[derive(Clone, Serialize)]
@@ -62,13 +64,23 @@ pub struct LeaderPayload {
     pub term: u64,
 }
 
+/// Estado al que hay que devolver la ventana al salir de /dashboard.
+#[derive(Clone, Copy)]
+struct FullscreenRestore {
+    /// Si estaba en fullscreen antes de entrar.
+    fullscreen: bool,
+    /// Si estaba maximizada: en Windows hay que restaurarla para entrar en
+    /// fullscreen y volver a maximizarla al salir.
+    maximized: bool,
+}
+
 #[derive(Clone)]
 struct WindowMeta {
     route: String,
     visible: bool,
     /// `None`: no debemos el fullscreen a /dashboard. `Some(estado_previo)`:
     /// lo pusimos nosotros y hay que devolverla a ese estado al salir.
-    fullscreen_from_dashboard: Option<bool>,
+    fullscreen_from_dashboard: Option<FullscreenRestore>,
     /// Columnas que caben en esta ventana segun su ancho fisico y CSS.
     columns: u32,
 }
@@ -161,17 +173,22 @@ impl ScreensStore {
     }
 
     /// Anota que el fullscreen actual lo puso la entrada en /dashboard.
-    fn begin_dashboard_fullscreen(&self, label: &str, was_fullscreen: bool) {
+    #[cfg(desktop)]
+    fn begin_dashboard_fullscreen(&self, label: &str, was_fullscreen: bool, was_maximized: bool) {
         let mut inner = self.inner.lock().unwrap();
         Self::ensure(&mut inner, label);
         if let Some(meta) = inner.windows.get_mut(label) {
-            meta.fullscreen_from_dashboard = Some(was_fullscreen);
+            meta.fullscreen_from_dashboard = Some(FullscreenRestore {
+                fullscreen: was_fullscreen,
+                maximized: was_maximized,
+            });
         }
     }
 
     /// Consume la marca: devuelve el estado al que hay que volver, si lo pusimos
     /// nosotros. Asi nunca se restaura dos veces.
-    fn end_dashboard_fullscreen(&self, label: &str) -> Option<bool> {
+    #[cfg(desktop)]
+    fn end_dashboard_fullscreen(&self, label: &str) -> Option<FullscreenRestore> {
         let mut inner = self.inner.lock().unwrap();
         inner
             .windows
@@ -690,19 +707,41 @@ pub fn screens_report_geometry(
 /// su tamanio anterior al salir. Solo actua en la transicion, para no pelearse
 /// con un cambio de fullscreen hecho a mano en cada reporte de visibilidad.
 fn sync_dashboard_fullscreen(window: &Window, store: &ScreensStore, before: &str, after: &str) {
-    let label = window.label();
+    // En movil no existe fullscreen de ventana: el dashboard ocupa la pantalla
+    // entera por si mismo.
+    #[cfg(desktop)]
+    {
+        let label = window.label();
 
-    if after == "/dashboard" && before != "/dashboard" {
-        // Se guarda el estado real antes de entrar: al salir se vuelve a el.
-        let was_fullscreen = window.is_fullscreen().unwrap_or(false);
-        if window.set_fullscreen(true).is_ok() {
-            store.begin_dashboard_fullscreen(label, was_fullscreen);
-        }
-    } else if before == "/dashboard" && after != "/dashboard" {
-        if let Some(was_fullscreen) = store.end_dashboard_fullscreen(label) {
-            let _ = window.set_fullscreen(was_fullscreen);
+        if after == "/dashboard" && before != "/dashboard" {
+            // Se guarda el estado real antes de entrar: al salir se vuelve a el.
+            let was_fullscreen = window.is_fullscreen().unwrap_or(false);
+            // En Windows, tao conserva el estilo WS_MAXIMIZE al entrar en
+            // fullscreen desde una ventana maximizada: el SO recorta la ventana
+            // al area de trabajo y la franja de la barra de tareas queda sin
+            // pintar (banda negra). Se restaura antes y se maximiza al salir.
+            let was_maximized = cfg!(windows) && window.is_maximized().unwrap_or(false);
+            if was_maximized {
+                let _ = window.unmaximize();
+            }
+            if window.set_fullscreen(true).is_ok() {
+                store.begin_dashboard_fullscreen(label, was_fullscreen, was_maximized);
+            } else if was_maximized {
+                // El fullscreen fallo: no dejar la ventana restaurada.
+                let _ = window.maximize();
+            }
+        } else if before == "/dashboard" && after != "/dashboard" {
+            if let Some(previous) = store.end_dashboard_fullscreen(label) {
+                let _ = window.set_fullscreen(previous.fullscreen);
+                if previous.maximized {
+                    let _ = window.maximize();
+                }
+            }
         }
     }
+
+    #[cfg(not(desktop))]
+    let _ = (window, store, before, after);
 }
 
 #[tauri::command]
