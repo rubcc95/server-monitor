@@ -9,6 +9,7 @@
 	import { monitor } from '../lib/monitor.svelte';
 	import { ensureNotificationPermission } from '../lib/notifications';
 	import { screens } from '../lib/screens.svelte';
+	import { updater } from '../lib/updater.svelte';
 	import ToastHost from '../lib/ToastHost.svelte';
 	import WindowControls from '../lib/WindowControls.svelte';
 	import WindowFrame from '../lib/WindowFrame.svelte';
@@ -42,6 +43,7 @@
 		void appWindow.start();
 		void auth.init();
 		void screens.start();
+		void updater.start();
 
 		if (appWindow.desktop) {
 			void invoke<string | null>('take_initial_route')
@@ -118,6 +120,7 @@
 		appWindow.stop();
 		monitor.stopAll();
 		screens.stop();
+		updater.stop();
 	});
 </script>
 

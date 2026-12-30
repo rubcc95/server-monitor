@@ -8,11 +8,11 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_http::reqwest;
 
 // Lista de releases (no solo `latest`): la ultima release no siempre trae el
@@ -21,13 +21,43 @@ const RELEASES_URL: &str =
     "https://api.github.com/repos/rubcc95/server-monitor/releases?per_page=30";
 const USER_AGENT: &str = "server-monitor-updater";
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(150);
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
-/// Actualizacion descargada y lista para aplicarse al salir.
+/// Estado visible de la autoactualizacion en la barra de ventana.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum UpdateStatus {
+    #[default]
+    Idle,
+    Downloading {
+        version: String,
+        downloaded: u64,
+        total: u64,
+    },
+    Ready {
+        version: String,
+    },
+    Error {
+        message: String,
+    },
+}
+
+/// Actualizacion descargada y lista para aplicarse cuando el usuario pulse.
 #[derive(Default)]
 pub struct UpdaterState {
     staged: Mutex<Option<(String, PathBuf)>>,
+    status: Mutex<UpdateStatus>,
+}
+
+fn set_status(app: &AppHandle, status: UpdateStatus) {
+    if let Some(state) = app.try_state::<UpdaterState>() {
+        if let Ok(mut current) = state.status.lock() {
+            *current = status.clone();
+        }
+    }
+    let _ = app.emit("updater-status", status);
 }
 
 #[derive(Deserialize)]
@@ -80,8 +110,6 @@ fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
 
 /// Arranca el updater: limpia restos y comprueba al inicio y periodicamente.
 pub fn start(app: AppHandle) {
-    app.manage(UpdaterState::default());
-
     if let Ok(exe) = std::env::current_exe() {
         // `.old` es el binario anterior en Windows; `.new` es una descarga de
         // una sesion previa que no llego a aplicarse (se vuelve a descargar).
@@ -147,19 +175,41 @@ async fn check(app: &AppHandle) -> Res<()> {
 
     let exe = std::env::current_exe()?;
     let target = with_suffix(&exe, ".new");
-    log::info!("Updater: descargando {} ({})", release.tag_name, asset.name);
+    let version = release.tag_name.clone();
+    log::info!("Updater: descargando {} ({})", version, asset.name);
+    set_status(
+        app,
+        UpdateStatus::Downloading {
+            version: version.clone(),
+            downloaded: 0,
+            total: asset.size,
+        },
+    );
 
-    if let Err(error) = download(&client, asset, &target).await {
+    if let Err(error) = download(app, &client, asset, &target, &version).await {
         let _ = fs::remove_file(&target);
+        set_status(
+            app,
+            UpdateStatus::Error {
+                message: error.to_string(),
+            },
+        );
         return Err(error);
     }
 
-    *state.staged.lock().unwrap() = Some((release.tag_name.clone(), target));
-    log::info!("Updater: {} lista, se aplicara al cerrar", release.tag_name);
+    *state.staged.lock().unwrap() = Some((version.clone(), target));
+    set_status(app, UpdateStatus::Ready { version: version.clone() });
+    log::info!("Updater: {} lista, esperando confirmacion del usuario", version);
     Ok(())
 }
 
-async fn download(client: &reqwest::Client, asset: &Asset, target: &Path) -> Res<()> {
+async fn download(
+    app: &AppHandle,
+    client: &reqwest::Client,
+    asset: &Asset,
+    target: &Path,
+    version: &str,
+) -> Res<()> {
     let mut response = client
         .get(&asset.browser_download_url)
         .send()
@@ -169,10 +219,31 @@ async fn download(client: &reqwest::Client, asset: &Asset, target: &Path) -> Res
     let mut file = fs::File::create(target)?;
     let mut hasher = Sha256::new();
     let mut size = 0u64;
+    let mut last_emit = Instant::now();
+    let mut last_pct: u64 = 0;
+
     while let Some(chunk) = response.chunk().await? {
         hasher.update(&chunk);
         file.write_all(&chunk)?;
         size += chunk.len() as u64;
+
+        let pct = if asset.size > 0 {
+            (size * 100) / asset.size
+        } else {
+            0
+        };
+        if pct != last_pct || last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
+            last_pct = pct;
+            last_emit = Instant::now();
+            set_status(
+                app,
+                UpdateStatus::Downloading {
+                    version: version.to_string(),
+                    downloaded: size,
+                    total: asset.size,
+                },
+            );
+        }
     }
     file.sync_all()?;
     drop(file);
@@ -195,19 +266,44 @@ async fn download(client: &reqwest::Client, asset: &Asset, target: &Path) -> Res
     Ok(())
 }
 
-/// Sustituye el ejecutable por la version descargada. Llamar en `RunEvent::Exit`.
-pub fn apply_pending(app: &AppHandle) {
-    let Some(state) = app.try_state::<UpdaterState>() else {
-        return;
+#[tauri::command]
+pub fn updater_status(state: State<'_, UpdaterState>) -> UpdateStatus {
+    state
+        .status
+        .lock()
+        .map(|current| current.clone())
+        .unwrap_or_default()
+}
+
+/// Instala la actualizacion ya descargada y reinicia la aplicacion.
+#[tauri::command]
+pub fn updater_install(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<UpdaterState>();
+    let Some((version, staged)) = state
+        .staged
+        .lock()
+        .map_err(|_| "estado del actualizador bloqueado".to_string())?
+        .take()
+    else {
+        return Err("No hay ninguna actualizacion pendiente".to_string());
     };
-    let Some((version, staged)) = state.staged.lock().unwrap().take() else {
-        return;
-    };
+
     match replace(&staged) {
-        Ok(()) => log::info!("Updater: instalada {version}"),
+        Ok(()) => {
+            log::info!("Updater: instalada {version}, reiniciando");
+            app.restart();
+        }
         Err(error) => {
-            log::warn!("Updater: no se pudo instalar {version}: {error}");
+            let message = format!("no se pudo instalar {version}: {error}");
+            log::warn!("Updater: {message}");
             let _ = fs::remove_file(&staged);
+            set_status(
+                &app,
+                UpdateStatus::Error {
+                    message: message.clone(),
+                },
+            );
+            Err(message)
         }
     }
 }

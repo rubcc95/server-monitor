@@ -88,19 +88,40 @@ pub fn run() {
     }));
   }
 
-  builder
+  #[cfg(desktop)]
+  {
+    builder = builder.manage(updater::UpdaterState::default());
+  }
+
+  let builder = builder
     .plugin(tauri_plugin_http::init())
     .plugin(tauri_plugin_notification::init())
     .manage(ScreensStore::new())
-    .manage(StartRoutes::new(initial_route))
-    .invoke_handler(tauri::generate_handler![
-      screens_displays,
-      screens_me,
-      screens_report,
-      screens_report_geometry,
-      screens_select,
-      take_initial_route
-    ])
+    .manage(StartRoutes::new(initial_route));
+
+  #[cfg(desktop)]
+  let builder = builder.invoke_handler(tauri::generate_handler![
+    screens_displays,
+    screens_me,
+    screens_report,
+    screens_report_geometry,
+    screens_select,
+    take_initial_route,
+    updater::updater_status,
+    updater::updater_install
+  ]);
+
+  #[cfg(not(desktop))]
+  let builder = builder.invoke_handler(tauri::generate_handler![
+    screens_displays,
+    screens_me,
+    screens_report,
+    screens_report_geometry,
+    screens_select,
+    take_initial_route
+  ]);
+
+  builder
     .on_window_event(|window, event| {
       if let WindowEvent::Destroyed = event {
         let app = window.app_handle();
@@ -123,12 +144,5 @@ pub fn run() {
     })
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
-    .run(|_app, _event| {
-      #[cfg(desktop)]
-      {
-        if let tauri::RunEvent::Exit = _event {
-          updater::apply_pending(_app);
-        }
-      }
-    });
+    .run(|_app, _event| {});
 }

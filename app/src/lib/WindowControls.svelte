@@ -5,6 +5,7 @@
 	import restoreIcon from '@iconify-icons/mdi/window-restore';
 	import minimizeIcon from '@iconify-icons/mdi/window-minimize';
 	import { fullWindowControls } from './platform';
+	import { updater } from './updater.svelte';
 	import { appWindow } from './window.svelte';
 </script>
 
@@ -14,6 +15,29 @@
 -->
 {#if appWindow.desktop}
 	<div class="win-controls" role="group" aria-label="Controles de ventana">
+		{#if updater.state.status === 'downloading'}
+			<div
+				class="update-progress"
+				title={`Descargando actualización ${updater.state.version} (${updater.percent}%)`}
+				aria-live="polite"
+			>
+				<span class="update-label">{updater.state.version}</span>
+				<span class="update-track">
+					<span class="update-fill" style:width={`${updater.percent}%`}></span>
+				</span>
+				<span class="update-pct">{updater.percent}%</span>
+			</div>
+		{:else if updater.state.status === 'ready'}
+			<button
+				type="button"
+				class="update-btn"
+				disabled={updater.installing}
+				title={`Instalar ${updater.state.version} y reiniciar`}
+				onclick={() => void updater.install()}
+			>
+				{updater.installing ? 'Actualizando…' : `Actualizar ${updater.state.version}`}
+			</button>
+		{/if}
 		{#if fullWindowControls}
 			<button
 				type="button"
@@ -86,9 +110,70 @@
 		color: #fff;
 		background: #e81123;
 	}
-	.win-btn:focus-visible {
+	.win-btn:focus-visible,
+	.update-btn:focus-visible {
 		outline: 2px solid #38bdf8;
 		outline-offset: -2px;
+	}
+	.update-progress {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		height: 1.7rem;
+		margin-right: 0.35rem;
+		padding: 0 0.6rem;
+		color: #cbd5e1;
+		font-size: 0.72rem;
+		background: #16233d;
+		border: 1px solid #334155;
+		border-radius: 6px;
+		font-variant-numeric: tabular-nums;
+	}
+	.update-label {
+		color: #bae6fd;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	.update-track {
+		position: relative;
+		width: 4.5rem;
+		height: 4px;
+		overflow: hidden;
+		background: #0f172a;
+		border-radius: 999px;
+	}
+	.update-fill {
+		position: absolute;
+		inset: 0 auto 0 0;
+		background: #38bdf8;
+		border-radius: 999px;
+		transition: width 0.15s ease;
+	}
+	.update-pct {
+		min-width: 2.1rem;
+		text-align: right;
+		color: #94a3b8;
+	}
+	.update-btn {
+		height: 1.7rem;
+		margin-right: 0.35rem;
+		padding: 0 0.65rem;
+		color: #082f49;
+		font-size: 0.72rem;
+		font-weight: 700;
+		white-space: nowrap;
+		background: #38bdf8;
+		border: 0;
+		border-radius: 6px;
+		cursor: pointer;
+		transition: filter 0.12s ease;
+	}
+	.update-btn:hover:not(:disabled) {
+		filter: brightness(1.08);
+	}
+	.update-btn:disabled {
+		opacity: 0.7;
+		cursor: default;
 	}
 	@media (max-width: 640px) {
 		.win-btn {
