@@ -2,6 +2,7 @@
 	import { onMount, onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { invoke } from '@tauri-apps/api/core';
 	import favicon from '../lib/assets/favicon.svg';
 	import { auth } from '../lib/auth.svelte';
 	import Login from '../lib/Login.svelte';
@@ -18,6 +19,9 @@
 
 	/** Ruta principal: destino de Esc y de los botones de volver. */
 	const MAIN_ROUTE = '/';
+
+	/** Ruta inicial pedida por linea de comandos (p. ej. `-d` / `--dashboard`). */
+	let pendingInitialRoute = $state<string | null>(null);
 
 	const currentRoute = (): string => page.url.pathname.replace(/\/+$/, '') || MAIN_ROUTE;
 
@@ -38,6 +42,16 @@
 		void appWindow.start();
 		void auth.init();
 		void screens.start();
+
+		if (appWindow.desktop) {
+			void invoke<string | null>('take_initial_route')
+				.then((route) => {
+					if (route) pendingInitialRoute = route;
+				})
+				.catch(() => {
+					// En entornos sin el comando nativo no hay ruta inicial forzada.
+				});
+		}
 
 		const report = (): void => {
 			const route = auth.username ? currentRoute() : '/';
@@ -84,6 +98,19 @@
 		untrack(() => {
 			if (signedIn) void monitor.load();
 			else monitor.reset();
+		});
+	});
+
+	// Si el ejecutable se lanzo con `-d` / `--dashboard`, navega una sola vez
+	// al dashboard en cuanto hay sesion activa.
+	$effect(() => {
+		const signedIn = auth.username !== null;
+		const route = pendingInitialRoute;
+		if (!signedIn || !route) return;
+
+		untrack(() => {
+			pendingInitialRoute = null;
+			if (currentRoute() !== route) void goto(route, { replaceState: true });
 		});
 	});
 
