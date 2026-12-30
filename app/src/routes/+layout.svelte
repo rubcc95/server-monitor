@@ -11,6 +11,7 @@
 	import { screens } from '../lib/screens.svelte';
 	import { updater } from '../lib/updater.svelte';
 	import ToastHost from '../lib/ToastHost.svelte';
+	import WelcomeModal from '../lib/WelcomeModal.svelte';
 	import WindowControls from '../lib/WindowControls.svelte';
 	import WindowFrame from '../lib/WindowFrame.svelte';
 	import { appWindow } from '../lib/window.svelte';
@@ -153,6 +154,9 @@
 </div>
 <WindowFrame />
 <ToastHost />
+{#if auth.username}
+	<WelcomeModal />
+{/if}
 
 <style>
 	:global(html) {
