@@ -1,4 +1,5 @@
 import type { AppSettings } from 'server-monitor-shared';
+import { DEFAULT_ERROR_AFTER_MISSES, DEFAULT_WARN_AFTER_MISSES } from './agentHealth.js';
 import { config } from './config.js';
 
 /**
@@ -10,6 +11,8 @@ import { config } from './config.js';
 export const DEFAULT_SETTINGS: AppSettings = {
 	intervalSec: 300,
 	heartbeatSec: config.heartbeatSec,
+	warnAfterMisses: DEFAULT_WARN_AFTER_MISSES,
+	errorAfterMisses: DEFAULT_ERROR_AFTER_MISSES,
 	cpuWarn: 80,
 	cpuCrit: 95,
 	memWarn: 80,

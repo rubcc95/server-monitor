@@ -337,6 +337,16 @@
 		border: 1px solid rgb(248 113 113 / 35%);
 		border-radius: 999px;
 	}
+	.entry.warn .kind {
+		color: #fde68a;
+		background: rgb(251 191 36 / 15%);
+		border-color: rgb(251 191 36 / 35%);
+	}
+	.entry.info .kind {
+		color: #bae6fd;
+		background: rgb(56 189 248 / 15%);
+		border-color: rgb(56 189 248 / 35%);
+	}
 	.toolbar {
 		display: flex;
 		align-items: center;

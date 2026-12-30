@@ -9,8 +9,8 @@ import type { ServerRow, Store } from './store.js';
  *
  * El servidor central ya no espera al snapshot completo (cada `intervalSec`)
  * para saber si un Plesk sigue vivo: cada `heartbeatSec` hace una peticion
- * barata contra su API. El primer fallo da un aviso y el tercero consecutivo
- * escala la alerta a error.
+ * barata contra su API. Al llegar a `warnAfterMisses` fallos consecutivos da
+ * un aviso y al llegar a `errorAfterMisses` escala la alerta a error.
  *
  * No se guarda ningun snapshot ni estado aparte: el exito renueva
  * `last_seen_at` y el fallo deja de renovarlo, que es justo lo que consulta

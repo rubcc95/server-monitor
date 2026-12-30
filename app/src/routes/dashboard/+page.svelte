@@ -448,6 +448,10 @@
     background: #422636;
   }
 
+  .row.alert.warn {
+    background: #423822;
+  }
+
   .row.error {
     border-left-color: #f87171;
   }

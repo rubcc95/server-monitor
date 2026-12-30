@@ -14,6 +14,10 @@ export interface ServerSettings {
 	intervalSec: number;
 	/** Cada cuantos segundos se comprueba que el servidor sigue vivo, sin snapshot. */
 	heartbeatSec: number;
+	/** Latidos fallidos consecutivos antes de lanzar la alerta `warn` ("no ha respondido"). */
+	warnAfterMisses: number;
+	/** Latidos fallidos consecutivos antes de escalar la alerta a `error` ("caido"). */
+	errorAfterMisses: number;
 	/** Umbrales en porcentaje (0-100); `load` es carga por nucleo. */
 	cpuWarn: number;
 	cpuCrit: number;

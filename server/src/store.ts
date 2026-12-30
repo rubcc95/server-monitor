@@ -114,7 +114,8 @@ const SCHEMA: string[] = [
 		processes_at BIGINT NULL,
 		interval_sec INT NOT NULL DEFAULT 300,
 		heartbeat_sec INT NOT NULL DEFAULT ${DEFAULT_SETTINGS.heartbeatSec},
-		cpu_warn DOUBLE NOT NULL DEFAULT 80,
+		warn_after_misses INT NOT NULL DEFAULT ${DEFAULT_SETTINGS.warnAfterMisses},
+		error_after_misses INT NOT NULL DEFAULT ${DEFAULT_SETTINGS.errorAfterMisses},
 		cpu_crit DOUBLE NOT NULL DEFAULT 95,
 		mem_warn DOUBLE NOT NULL DEFAULT 80,
 		mem_crit DOUBLE NOT NULL DEFAULT 95,
@@ -212,6 +213,8 @@ ${PROCESS_COLUMNS_SQL},
 		id TINYINT UNSIGNED NOT NULL,
 		interval_sec INT NOT NULL,
 		heartbeat_sec INT NOT NULL DEFAULT ${DEFAULT_SETTINGS.heartbeatSec},
+		warn_after_misses INT NOT NULL DEFAULT ${DEFAULT_SETTINGS.warnAfterMisses},
+		error_after_misses INT NOT NULL DEFAULT ${DEFAULT_SETTINGS.errorAfterMisses},
 		cpu_warn DOUBLE NOT NULL,
 		cpu_crit DOUBLE NOT NULL,
 		mem_warn DOUBLE NOT NULL,
@@ -240,6 +243,8 @@ interface ServerDbRow extends RowDataPacket {
 	last_seen_at: number | null;
 	interval_sec: number;
 	heartbeat_sec: number;
+	warn_after_misses: number;
+	error_after_misses: number;
 	cpu_warn: number;
 	cpu_crit: number;
 	mem_warn: number;
@@ -315,6 +320,8 @@ interface SessionDbRow extends RowDataPacket {
 interface SettingsDbRow extends RowDataPacket {
 	interval_sec: number;
 	heartbeat_sec: number;
+	warn_after_misses: number;
+	error_after_misses: number;
 	cpu_warn: number;
 	cpu_crit: number;
 	mem_warn: number;
@@ -338,6 +345,8 @@ function mapSettings(row: SettingsDbRow): AppSettings {
 	return {
 		intervalSec: Number(row.interval_sec),
 		heartbeatSec: Number(row.heartbeat_sec),
+		warnAfterMisses: Number(row.warn_after_misses),
+		errorAfterMisses: Number(row.error_after_misses),
 		cpuWarn: Number(row.cpu_warn),
 		cpuCrit: Number(row.cpu_crit),
 		memWarn: Number(row.mem_warn),
@@ -366,6 +375,8 @@ function mapServer(row: ServerDbRow): ServerRow {
 		hasPassword: false,
 		intervalSec: Number(row.interval_sec),
 		heartbeatSec: Number(row.heartbeat_sec),
+		warnAfterMisses: Number(row.warn_after_misses),
+		errorAfterMisses: Number(row.error_after_misses),
 		cpuWarn: Number(row.cpu_warn),
 		cpuCrit: Number(row.cpu_crit),
 		memWarn: Number(row.mem_warn),
@@ -493,6 +504,26 @@ export class Store {
 				DEFAULT_SETTINGS.heartbeatSec
 			]);
 		}
+		await this.#ensureColumn(
+			'settings',
+			'warn_after_misses',
+			`INT NOT NULL DEFAULT ${DEFAULT_SETTINGS.warnAfterMisses}`
+		);
+		await this.#ensureColumn(
+			'settings',
+			'error_after_misses',
+			`INT NOT NULL DEFAULT ${DEFAULT_SETTINGS.errorAfterMisses}`
+		);
+		await this.#ensureColumn(
+			'servers',
+			'warn_after_misses',
+			`INT NOT NULL DEFAULT ${DEFAULT_SETTINGS.warnAfterMisses}`
+		);
+		await this.#ensureColumn(
+			'servers',
+			'error_after_misses',
+			`INT NOT NULL DEFAULT ${DEFAULT_SETTINGS.errorAfterMisses}`
+		);
 		await this.#ensureIndex('snapshots', 'idx_snapshots_collected_at', '(collected_at)');
 		await this.#ensureIndex('logs', 'idx_logs_read_created', '(`read`, created_at)');
 	}
@@ -532,13 +563,16 @@ export class Store {
 		const defaults = DEFAULT_SETTINGS;
 		await this.#pool.query(
 			`INSERT IGNORE INTO settings (
-				id, interval_sec, heartbeat_sec, cpu_warn, cpu_crit, mem_warn, mem_crit,
+				id, interval_sec, heartbeat_sec, warn_after_misses, error_after_misses,
+				cpu_warn, cpu_crit, mem_warn, mem_crit,
 				disk_warn, disk_crit, load_warn, load_crit, history_days, history_points,
 				snapshot_retention_days, read_log_retention_days, cleanup_interval_hours
-			) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			[
 				defaults.intervalSec,
 				defaults.heartbeatSec,
+				defaults.warnAfterMisses,
+				defaults.errorAfterMisses,
 				defaults.cpuWarn,
 				defaults.cpuCrit,
 				defaults.memWarn,
@@ -694,9 +728,10 @@ export class Store {
 		const [result] = await this.#pool.query<ResultSetHeader>(
 			`INSERT INTO servers (
 				kind, name, base_url, api_key, monitor_domain_id, win_user,
-				interval_sec, heartbeat_sec, cpu_warn, cpu_crit, mem_warn, mem_crit,
+				interval_sec, heartbeat_sec, warn_after_misses, error_after_misses,
+				cpu_warn, cpu_crit, mem_warn, mem_crit,
 				disk_warn, disk_crit, load_warn, load_crit, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			[
 				input.kind,
 				input.name,
@@ -706,6 +741,8 @@ export class Store {
 				input.winUser,
 				input.intervalSec,
 				input.heartbeatSec,
+				input.warnAfterMisses,
+				input.errorAfterMisses,
 				input.cpuWarn,
 				input.cpuCrit,
 				input.memWarn,
@@ -728,6 +765,7 @@ export class Store {
 			`UPDATE servers SET
 				kind = ?, name = ?, base_url = ?, api_key = ?, monitor_domain_id = ?,
 				win_user = ?, interval_sec = ?, heartbeat_sec = ?,
+				warn_after_misses = ?, error_after_misses = ?,
 				cpu_warn = ?, cpu_crit = ?, mem_warn = ?, mem_crit = ?,
 				disk_warn = ?, disk_crit = ?,
 				load_warn = ?, load_crit = ?
@@ -741,6 +779,8 @@ export class Store {
 				input.winUser,
 				input.intervalSec,
 				input.heartbeatSec,
+				input.warnAfterMisses,
+				input.errorAfterMisses,
 				input.cpuWarn,
 				input.cpuCrit,
 				input.memWarn,

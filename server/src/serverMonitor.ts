@@ -57,7 +57,7 @@ export class ServerMonitor {
 		if (server.kind !== 'daemon') return;
 		this.unschedule(server.id);
 
-		const entry: Entry = { timer: null };
+		const entry: Entry = { timer: null, misses: 0, down: false };
 		this.#entries.set(server.id, entry);
 		if (server.lastSeenAt === null) return;
 
@@ -69,7 +69,7 @@ export class ServerMonitor {
 		if (server.kind !== 'daemon') return;
 		this.unschedule(server.id);
 
-		const entry: Entry = { timer: null };
+		const entry: Entry = { timer: null, misses: 0, down: false };
 		this.#entries.set(server.id, entry);
 		this.#arm(server.id, entry, agentTimeoutMs(server));
 
@@ -152,7 +152,7 @@ export class ServerMonitor {
 			}
 
 			// Se sigue contando latidos perdidos hasta que la alerta llega a `error`.
-			if (entry.misses < FAILURES_TO_ERROR) {
+			if (entry.misses < server.errorAfterMisses) {
 				this.#arm(id, entry, agentTimeoutMs(server));
 			}
 		} catch (error) {

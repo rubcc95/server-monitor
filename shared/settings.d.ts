@@ -12,6 +12,10 @@ export interface AppSettings {
 	intervalSec: number;
 	/** Cadencia de latido por defecto, en segundos. */
 	heartbeatSec: number;
+	/** Latidos fallidos consecutivos por defecto para alerta `warn`. */
+	warnAfterMisses: number;
+	/** Latidos fallidos consecutivos por defecto para alerta `error`. */
+	errorAfterMisses: number;
 	cpuWarn: number;
 	cpuCrit: number;
 	memWarn: number;

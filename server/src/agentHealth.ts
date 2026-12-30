@@ -5,12 +5,16 @@ import type { ServerKind } from 'server-monitor-shared';
  *
  * Cada servidor envia (Daemon) o recibe (Plesk) un latido cada `heartbeatSec`.
  * Si pasa ese tiempo sin latido se considera caido, aunque su ultimo snapshot
- * dijera `reachable: true`. El primer latido fallido da un aviso (`warn`); al
- * `FAILURES_TO_ERROR`-esimo fallo consecutivo la alerta pasa a `error`.
+ * dijera `reachable: true`. Al `warnAfterMisses`-esimo latido fallido da un
+ * aviso (`warn`) y al `errorAfterMisses`-esimo fallo consecutivo la alerta
+ * pasa a `error`.
  */
 
-/** Latidos fallidos consecutivos a partir de los cuales la caida es `error`. */
-export const FAILURES_TO_ERROR = 3;
+/** Latidos fallidos consecutivos por defecto para lanzar la alerta `warn`. */
+export const DEFAULT_WARN_AFTER_MISSES = 2;
+
+/** Latidos fallidos consecutivos por defecto a partir de los cuales la caida es `error`. */
+export const DEFAULT_ERROR_AFTER_MISSES = 3;
 
 /** Margen para absorber la deriva entre el reloj del servidor y el temporizador. */
 export const HEARTBEAT_GRACE_MS = 2_000;

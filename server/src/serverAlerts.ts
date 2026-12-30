@@ -1,12 +1,11 @@
 import type { AlertDeactivatedEvent, AlertEvent } from 'server-monitor-shared';
-import { FAILURES_TO_ERROR } from './agentHealth.js';
 import type { EventHub } from './events.js';
 import { generateAlertToken, hashToken, type ServerRow, type Store } from './store.js';
 
 /** Cada cuanto se renueva el heartbeat de una alerta de caida. */
 const HEARTBEAT_MS = 60_000;
 
-type AlertServer = Pick<ServerRow, 'id' | 'name'>;
+type AlertServer = Pick<ServerRow, 'id' | 'name' | 'warnAfterMisses' | 'errorAfterMisses'>;
 
 type DownMode = 'warn' | 'error';
 
@@ -25,8 +24,8 @@ function messageFor(server: AlertServer, mode: DownMode): string {
 /**
  * Alertas ligadas al estado de un servidor.
  *
- * El primer fallo crea una alerta `warn`; al llegar a `FAILURES_TO_ERROR`
- * fallos consecutivos se cierra y se abre una `error`. Se les mantiene el
+ * Al llegar a `warnAfterMisses` fallos consecutivos crea una alerta `warn`; al
+ * llegar a `errorAfterMisses` se cierra y se abre una `error`. Se les mantiene el
  * heartbeat desde el propio servidor. Al volver a responder se desactiva la
  * que haya y se detiene su heartbeat. El contador vive en memoria: un reinicio
  * lo pone a cero. El token de alerta no se conserva: el latido va por id.
@@ -52,7 +51,11 @@ export class ServerAlerts {
 			}
 			const failures = (this.#failures.get(server.id) ?? 0) + 1;
 			this.#failures.set(server.id, failures);
-			await this.#raise(server, failures >= FAILURES_TO_ERROR ? 'error' : 'warn');
+			if (failures >= server.errorAfterMisses) {
+				await this.#raise(server, 'error');
+			} else if (failures >= server.warnAfterMisses) {
+				await this.#raise(server, 'warn');
+			}
 		} catch (error) {
 			console.error(`[alerts] no se pudo sincronizar la alerta del servidor ${server.id}:`, error);
 		}

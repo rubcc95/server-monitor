@@ -63,6 +63,8 @@ function agentSettings(name: string, defaults: AppSettings): ServerSettings {
 		winUser: '',
 		intervalSec: defaults.intervalSec,
 		heartbeatSec: defaults.heartbeatSec,
+		warnAfterMisses: defaults.warnAfterMisses,
+		errorAfterMisses: defaults.errorAfterMisses,
 		cpuWarn: defaults.cpuWarn,
 		cpuCrit: defaults.cpuCrit,
 		memWarn: defaults.memWarn,
@@ -125,6 +127,26 @@ function parseSettings(body: unknown): ServerSettings | null {
 		return null;
 	}
 
+	const warnAfterMisses = body.warnAfterMisses;
+	const errorAfterMisses = body.errorAfterMisses;
+	if (
+		typeof warnAfterMisses !== 'number' ||
+		!Number.isInteger(warnAfterMisses) ||
+		warnAfterMisses < 1 ||
+		warnAfterMisses > 100
+	) {
+		return null;
+	}
+	if (
+		typeof errorAfterMisses !== 'number' ||
+		!Number.isInteger(errorAfterMisses) ||
+		errorAfterMisses < 2 ||
+		errorAfterMisses > 100 ||
+		warnAfterMisses >= errorAfterMisses
+	) {
+		return null;
+	}
+
 	const values: Record<string, number> = {};
 	for (const base of THRESHOLD_BASES) {
 		const warn = body[`${base}Warn`];
@@ -144,6 +166,8 @@ function parseSettings(body: unknown): ServerSettings | null {
 		winUser,
 		intervalSec,
 		heartbeatSec,
+		warnAfterMisses,
+		errorAfterMisses,
 		cpuWarn: values.cpuWarn!,
 		cpuCrit: values.cpuCrit!,
 		memWarn: values.memWarn!,

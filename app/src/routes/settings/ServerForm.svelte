@@ -29,6 +29,8 @@
 			winUser: '',
 			intervalSec: values.intervalSec,
 			heartbeatSec: values.heartbeatSec,
+			warnAfterMisses: values.warnAfterMisses,
+			errorAfterMisses: values.errorAfterMisses,
 			cpuWarn: values.cpuWarn,
 			cpuCrit: values.cpuCrit,
 			memWarn: values.memWarn,
@@ -55,6 +57,8 @@
 			winUser: current.winUser,
 			intervalSec: current.intervalSec,
 			heartbeatSec: current.heartbeatSec,
+			warnAfterMisses: current.warnAfterMisses,
+			errorAfterMisses: current.errorAfterMisses,
 			cpuWarn: current.cpuWarn,
 			cpuCrit: current.cpuCrit,
 			memWarn: current.memWarn,
@@ -76,6 +80,8 @@
 			winUser: form.winUser.trim(),
 			intervalSec: form.intervalSec,
 			heartbeatSec: form.heartbeatSec,
+			warnAfterMisses: form.warnAfterMisses,
+			errorAfterMisses: form.errorAfterMisses,
 			cpuWarn: form.cpuWarn,
 			cpuCrit: form.cpuCrit,
 			memWarn: form.memWarn,
@@ -127,6 +133,26 @@
 				form.heartbeatSec > 3600
 			) {
 				error = 'El latido debe estar entre 5 y 3600 segundos';
+				return;
+			}
+			if (
+				!Number.isInteger(form.warnAfterMisses) ||
+				form.warnAfterMisses < 1 ||
+				form.warnAfterMisses > 100
+			) {
+				error = 'Los fallos para aviso deben estar entre 1 y 100';
+				return;
+			}
+			if (
+				!Number.isInteger(form.errorAfterMisses) ||
+				form.errorAfterMisses < 2 ||
+				form.errorAfterMisses > 100
+			) {
+				error = 'Los fallos para caída deben estar entre 2 y 100';
+				return;
+			}
+			if (form.warnAfterMisses >= form.errorAfterMisses) {
+				error = 'Los fallos para aviso deben ser menores que los de caída';
 				return;
 			}
 			if (!form.name.trim() || !form.baseUrl.trim()) {
@@ -203,6 +229,26 @@
 					max="3600"
 					step="1"
 					bind:value={form.heartbeatSec}
+					required
+				/>
+			</Field>
+			<Field label="Fallos para aviso">
+				<input
+					type="number"
+					min="1"
+					max="100"
+					step="1"
+					bind:value={form.warnAfterMisses}
+					required
+				/>
+			</Field>
+			<Field label="Fallos para caída">
+				<input
+					type="number"
+					min="2"
+					max="100"
+					step="1"
+					bind:value={form.errorAfterMisses}
 					required
 				/>
 			</Field>
