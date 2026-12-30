@@ -542,10 +542,28 @@ fn run_agent(args: &Args) -> Result<(), String> {
 					match send_heartbeat(&agent, &server_url, current) {
 						Ok(response) => {
 							if let Some(seconds) = response.interval_sec {
-								interval = config::clamp_interval(seconds);
+								let next = config::clamp_interval(seconds);
+								if next != interval {
+									println!(
+										"[agent] intervalo actualizado interval_sec={}",
+										next.as_secs()
+									);
+									let cap = Instant::now() + next;
+									if next_snapshot > cap {
+										next_snapshot = cap;
+									}
+									interval = next;
+								}
 							}
 							if let Some(seconds) = response.heartbeat_sec {
-								heartbeat = config::clamp_heartbeat(seconds);
+								let next = config::clamp_heartbeat(seconds);
+								if next != heartbeat {
+									println!(
+										"[agent] latido actualizado heartbeat_sec={}",
+										next.as_secs()
+									);
+									heartbeat = next;
+								}
 							}
 						}
 						Err(SnapshotError::Unauthorized) => {

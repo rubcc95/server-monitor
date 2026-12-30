@@ -97,6 +97,9 @@ export function generateAlertToken(): string {
 	return randomBytes(32).toString('hex');
 }
 
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+
 export function hashToken(token: string): string {
 	return createHash('sha256').update(token).digest('hex');
 }
@@ -1095,16 +1098,83 @@ export class Store {
 	}
 
 	async history(serverId: number, since: number, limit: number): Promise<SnapshotRow[]> {
+		const now = Date.now();
+		const hourAgo = now - HOUR_MS;
+		const dayAgo = now - DAY_MS;
+		const hourLimit = Math.max(1, Math.trunc(limit));
+		const dayLimit = Math.max(1, Math.round((hourLimit * 23) / 24));
+		const weekLimit = Math.max(1, Math.round((hourLimit * 6) / 7));
+		const dayBucketMs = Math.max(1, Math.ceil((hourAgo - dayAgo) / dayLimit));
+		const weekBucketMs = Math.max(1, Math.ceil(Math.max(1, dayAgo - since) / weekLimit));
+
 		const [rows] = await this.#pool.query<SnapshotDbRow[]>(
-			`SELECT * FROM (
-				SELECT * FROM snapshots
+			`SELECT s.*
+			FROM snapshots s
+			INNER JOIN (
+				(SELECT id
+				FROM snapshots
 				WHERE server_id = ? AND collected_at >= ?
 				ORDER BY collected_at DESC
-				LIMIT ?
-			) t ORDER BY collected_at ASC`,
-			[serverId, since, limit]
+				LIMIT ?)
+				UNION ALL
+				(SELECT MAX(id) AS id
+				FROM snapshots
+				WHERE server_id = ? AND collected_at >= ? AND collected_at < ?
+				GROUP BY FLOOR((collected_at - ?) / ?))
+				UNION ALL
+				(SELECT MAX(id) AS id
+				FROM snapshots
+				WHERE server_id = ? AND collected_at >= ? AND collected_at < ?
+				GROUP BY FLOOR((collected_at - ?) / ?))
+			) picked ON picked.id = s.id
+			ORDER BY s.collected_at ASC`,
+			[
+				serverId,
+				hourAgo,
+				hourLimit,
+				serverId,
+				dayAgo,
+				hourAgo,
+				dayAgo,
+				dayBucketMs,
+				serverId,
+				since,
+				dayAgo,
+				since,
+				weekBucketMs
+			]
 		);
 		return rows.map(mapSnapshot);
+	}
+
+	/**
+	 * Compacta snapshots en `[start, end)` dejando uno por bloque de `bucketMs`
+	 * (`MAX(id)`) y preservando los puntos `reachable = 0` para no perder huecos
+	 * de caida. Devuelve el numero de filas borradas.
+	 */
+	async compactSnapshotsRange(
+		serverId: number,
+		start: number,
+		end: number,
+		bucketMs: number
+	): Promise<number> {
+		if (end <= start || bucketMs <= 0) return 0;
+		const [result] = await this.#pool.query<ResultSetHeader>(
+			`DELETE s FROM snapshots s
+			LEFT JOIN (
+				SELECT MAX(id) AS keep_id
+				FROM snapshots
+				WHERE server_id = ? AND collected_at >= ? AND collected_at < ?
+				GROUP BY FLOOR((collected_at - ?) / ?)
+			) k ON k.keep_id = s.id
+			WHERE s.server_id = ?
+				AND s.collected_at >= ?
+				AND s.collected_at < ?
+				AND s.reachable = 1
+				AND k.keep_id IS NULL`,
+			[serverId, start, end, start, bucketMs, serverId, start, end]
+		);
+		return result.affectedRows;
 	}
 
 	/** Borra un lote de snapshots anteriores al corte. Devuelve las filas borradas. */

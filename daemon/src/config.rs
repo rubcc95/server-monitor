@@ -7,7 +7,7 @@
 
 use std::{env, time::Duration};
 
-pub const MIN_INTERVAL_SEC: u64 = 5;
+pub const MIN_INTERVAL_SEC: u64 = 36;
 pub const DEFAULT_INTERVAL_SEC: u64 = 300;
 pub const MIN_HEARTBEAT_SEC: u64 = 5;
 pub const DEFAULT_HEARTBEAT_SEC: u64 = 15;

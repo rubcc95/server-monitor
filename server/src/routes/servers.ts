@@ -111,7 +111,7 @@ function parseSettings(body: unknown): ServerSettings | null {
 	if (
 		typeof intervalSec !== 'number' ||
 		!Number.isInteger(intervalSec) ||
-		intervalSec < 5 ||
+		intervalSec < 36 ||
 		intervalSec > 3600
 	) {
 		return null;

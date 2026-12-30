@@ -146,16 +146,40 @@
 
 	const hovered = $derived(hoverIndex === null ? null : (coords[hoverIndex] ?? null));
 
-	function formatTime(ms: number): string {
-		return new Date(ms).toLocaleTimeString([], {
+	const isMultiHour = $derived(scopeSeconds !== null && scopeSeconds > 3600);
+
+	function formatAxisLabel(ms: number): string {
+		const date = new Date(ms);
+		if (isMultiHour) {
+			return date.toLocaleDateString([], {
+				day: '2-digit',
+				month: '2-digit'
+			});
+		}
+		return date.toLocaleTimeString([], {
 			hour: '2-digit',
-			minute: '2-digit',
-			second: '2-digit'
+			minute: '2-digit'
 		});
 	}
 
+	function formatHoverLabel(ms: number): string {
+		const date = new Date(ms);
+		const time = date.toLocaleTimeString([], {
+			hour: '2-digit',
+			minute: '2-digit'
+		});
+		if (isMultiHour) {
+			const day = date.toLocaleDateString([], {
+				day: '2-digit',
+				month: '2-digit'
+			});
+			return `${day} ${time}`;
+		}
+		return time;
+	}
+
 	const startTime = $derived(windowStart ?? series[0]?.date ?? null);
-	const startLabel = $derived(startTime === null ? '' : formatTime(startTime));
+	const startLabel = $derived(startTime === null ? '' : formatAxisLabel(startTime));
 
 	function onPointerMove(event: PointerEvent): void {
 		if (coords.length === 0) return;
@@ -279,7 +303,7 @@
 				class:below={hovered.ratioY < 0.35}
 				style={`left:${hovered.ratioX * 100}%; top:${hovered.ratioY * 100}%`}
 			>
-				{pct(hovered.point.percentage)} · {formatTime(hovered.point.date)}
+				{pct(hovered.point.percentage)} · {formatHoverLabel(hovered.point.date)}
 			</span>
 		{/if}
 	</div>

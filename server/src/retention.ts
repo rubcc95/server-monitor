@@ -74,13 +74,52 @@ export class RetentionCleaner {
 		const logCutoff = now - retentionDays(settings.readLogRetentionDays) * DAY_MS;
 
 		const snapshots = await this.#deleteSnapshots(snapshotCutoff);
+		const compacted = await this.#compactSnapshots(settings, now, snapshotCutoff);
 		const readLogs = await this.#deleteReadLogs(logCutoff);
 
-		if (snapshots > 0 || readLogs > 0) {
+		if (snapshots > 0 || compacted > 0 || readLogs > 0) {
 			console.log(
-				`[retention] borrados ${snapshots} snapshots y ${readLogs} logs leidos`
+				`[retention] borrados ${snapshots} snapshots, compactados ${compacted} y borrados ${readLogs} logs leidos`
 			);
 		}
+	}
+
+	/**
+	 * Compacta los snapshots fuera de la ultima hora manteniendo la misma
+	 * proporcion de puntos que `store.history()`:
+	 * - `[now - 24h, now - 1h)`: ~`23/24` de `historyPoints`
+	 * - `[snapshotCutoff, now - 24h)`: ~`6/7` de `historyPoints`
+	 */
+	async #compactSnapshots(
+		settings: AppSettings,
+		now: number,
+		snapshotCutoff: number
+	): Promise<number> {
+		const hourAgo = now - HOUR_MS;
+		const dayAgo = now - DAY_MS;
+		const basePoints = Math.max(1, Math.trunc(settings.historyPoints) || DEFAULT_SETTINGS.historyPoints);
+		const dayLimit = Math.max(1, Math.round((basePoints * 23) / 24));
+		const weekLimit = Math.max(1, Math.round((basePoints * 6) / 7));
+		const dayBucketMs = Math.max(1, Math.ceil((hourAgo - dayAgo) / dayLimit));
+		const weekBucketMs = Math.max(1, Math.ceil(Math.max(1, dayAgo - snapshotCutoff) / weekLimit));
+
+		const servers = await this.#store.listServers();
+		let total = 0;
+		for (const server of servers) {
+			total += await this.#store.compactSnapshotsRange(
+				server.id,
+				dayAgo,
+				hourAgo,
+				dayBucketMs
+			);
+			total += await this.#store.compactSnapshotsRange(
+				server.id,
+				snapshotCutoff,
+				dayAgo,
+				weekBucketMs
+			);
+		}
+		return total;
 	}
 
 	async #deleteSnapshots(cutoff: number): Promise<number> {

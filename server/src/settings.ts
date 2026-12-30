@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	loadWarn: 1,
 	loadCrit: 2,
 	historyDays: 7,
-	historyPoints: 300,
+	historyPoints: 100,
 	snapshotRetentionDays: 7,
 	readLogRetentionDays: 7,
 	cleanupIntervalHours: 6

@@ -121,10 +121,10 @@
 			}
 			if (
 				!Number.isFinite(form.intervalSec) ||
-				form.intervalSec < 5 ||
+				form.intervalSec < 36 ||
 				form.intervalSec > 300
 			) {
-				error = 'El intervalo debe estar entre 5 y 300 segundos';
+				error = 'El intervalo debe estar entre 36 y 300 segundos';
 				return;
 			}
 			if (
@@ -220,7 +220,7 @@
 				</Field>
 			</div>
 			<Field label="Intervalo de sondeo (s)">
-				<input type="number" min="5" max="300" step="1" bind:value={form.intervalSec} required />
+				<input type="number" min="36" max="300" step="1" bind:value={form.intervalSec} required />
 			</Field>
 			<Field label="Latido (s)">
 				<input
